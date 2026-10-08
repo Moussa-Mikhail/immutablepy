@@ -1,4 +1,4 @@
-From c4050c681203ed22349dc09de57d4b196d5e64e7 Mon Sep 17 00:00:00 2001
+From 7480121bdb5fd59a96fc5623a800762f86398941 Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Wed, 7 Oct 2026 22:58:48 -0500
 Subject: [PATCH] [ty] Require every declaring element to accept an attribute
@@ -7,18 +7,20 @@ Subject: [PATCH] [ty] Require every declaring element to accept an attribute
 Writes to an attribute of an intersection type previously succeeded if any
 one positive element accepted the value, while reads intersect the results
 of all elements. A write now has to satisfy every element that declares the
-attribute (and respect any element's `__setattr__`); an element that cannot
-resolve the attribute has no say.
+attribute. An element that cannot resolve the attribute has no say, and
+neither does one that only handles it through `__setattr__` while another
+element declares it; if no element declares it, `__setattr__` decides and
+one accepting element is enough, as before.
 ---
- .../resources/mdtest/attributes.md            |  89 ++++++++++++++-
- .../infer/builder/attribute_assignment.rs     | 104 +++++++++++++-----
- 2 files changed, 162 insertions(+), 31 deletions(-)
+ .../resources/mdtest/attributes.md            |  97 +++++++++++-
+ .../infer/builder/attribute_assignment.rs     | 146 ++++++++++++++----
+ 2 files changed, 213 insertions(+), 30 deletions(-)
 
 diff --git a/crates/ty_python_semantic/resources/mdtest/attributes.md b/crates/ty_python_semantic/resources/mdtest/attributes.md
-index 94dc88a5b3..f364a681aa 100644
+index 94dc88a5b3..9f9d5cda23 100644
 --- a/crates/ty_python_semantic/resources/mdtest/attributes.md
 +++ b/crates/ty_python_semantic/resources/mdtest/attributes.md
-@@ -3360,6 +3360,91 @@ def _(a_and_b: Intersection[type[A], type[B]]):
+@@ -3360,6 +3360,99 @@ def _(a_and_b: Intersection[type[A], type[B]]):
      a_and_b.x = R()
  ```
  
@@ -52,10 +54,11 @@ index 94dc88a5b3..f364a681aa 100644
 +    a_and_b.x = Q()  # error: [invalid-assignment]
 +```
 +
-+### An element that handles the write through `__setattr__` also constrains it
++### `__setattr__` on an element that does not declare the attribute has no say
 +
-+An element that does not declare the attribute but defines `__setattr__` takes part in the write, so
-+its `__setattr__` has to accept the value as well.
++An element that only handles the write through `__setattr__` does not constrain it while another
++element declares the attribute. If no element declares it, `__setattr__` decides, and one accepting
++element is enough.
 +
 +```py
 +from ty_extensions import Intersection
@@ -68,8 +71,15 @@ index 94dc88a5b3..f364a681aa 100644
 +class OnlyInts:
 +    def __setattr__(self, name: str, value: int) -> None: ...
 +
-+def _(both: Intersection[Declares, OnlyInts]):
-+    both.x = P()  # error: [invalid-assignment]
++class OnlyPs:
++    def __setattr__(self, name: str, value: P) -> None: ...
++
++def _(declared: Intersection[Declares, OnlyInts], handled: Intersection[OnlyInts, OnlyPs]):
++    declared.x = P()
++    declared.x = 1  # error: [invalid-assignment]
++    handled.x = P()
++    handled.x = 1
++    handled.x = ""  # error: [invalid-assignment]
 +```
 +
 +### An element that cannot resolve the attribute has no say
@@ -110,7 +120,7 @@ index 94dc88a5b3..f364a681aa 100644
  ### Descriptor binding uses the full intersection type
  
  Descriptors found while searching the individual elements of an intersection use the full
-@@ -3440,9 +3525,7 @@ def _(flag: bool):
+@@ -3440,9 +3533,7 @@ def _(flag: bool):
      def inner2(a_and_b: Intersection[A2, B1]):
          reveal_type(a_and_b.x)  # revealed: P & Q
  
@@ -122,7 +132,7 @@ index 94dc88a5b3..f364a681aa 100644
      # Same for class objects
      def inner2_class(a_and_b: Intersection[type[A2], type[B1]]):
 diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
-index 401ee8c6f6..801b656cac 100644
+index 401ee8c6f6..97193bd8e8 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 @@ -52,6 +52,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
@@ -164,7 +174,7 @@ index 401ee8c6f6..801b656cac 100644
      fn infer_value(&mut self, tcx: TypeContext<'db>, emit_diagnostics: bool) -> Type<'db> {
          if emit_diagnostics {
              self.infer_value_ty.infer_loud(self.builder, tcx)
-@@ -335,20 +357,31 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -335,46 +357,108 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                          },
                      );
                  }
@@ -177,32 +187,63 @@ index 401ee8c6f6..801b656cac 100644
                  object_ty,
                  intersection,
              } => {
-+                // A write to `A & B` must satisfy every element that has the attribute, matching a
-+                // read, which is the intersection of the elements' types. An element that has no
-+                // way to write it (it neither declares it nor defines `__setattr__`) has no say,
-+                // but at least one element must be able to.
++                // A write to `A & B` must satisfy every element that declares the attribute,
++                // matching a read, which is the intersection of the elements' types. An element
++                // that neither declares it nor defines `__setattr__` has no say, and neither does
++                // one that only handles it through `__setattr__` while another element declares
++                // it. If no element declares it, `__setattr__` decides, and one accepting
++                // element is enough, as before.
                  let attribute = self.attribute;
 -                let mut requirements = intersection
--                    .positive(db)
--                    .iter()
++                let requirements: Vec<_> = intersection
+                     .positive(db)
+                     .iter()
 -                    .map(|ty| attribute_write_requirement(db, env, *ty, attribute));
 -                let valid = requirements.by_ref().any(|requirement| {
++                    .map(|ty| attribute_write_requirement(db, env, *ty, attribute))
++                    .collect();
++                let is_setattr_only = |requirement: &AttributeWriteRequirement<'db>| {
++                    matches!(
++                        requirement,
++                        AttributeWriteRequirement::Instance {
++                            member: InstanceAttributeWriteMember::SetAttr,
++                            ..
++                        }
++                    )
++                };
++                let any_declares = requirements.iter().any(|requirement| {
++                    !is_setattr_only(requirement)
++                        && !matches!(
++                            requirement,
++                            AttributeWriteRequirement::Class {
++                                member: ClassAttributeWriteMember::Unresolved { .. },
++                                ..
++                            } | AttributeWriteRequirement::Module(None)
++                        )
++                });
 +                let mut accepted = false;
 +                let mut rejected = false;
++                let mut setattr_accepted = false;
++                let mut setattr_rejected = false;
 +                let mut any_definitely_defined = false;
 +                let mut first_accepting_tcx = None;
++                let mut first_setattr_accepting_tcx = None;
 +                let enclosing_defer = std::mem::replace(&mut self.defer_possibly_missing, true);
-+                for ty in intersection.positive(db) {
-+                    let requirement = attribute_write_requirement(db, env, *ty, attribute);
++                for requirement in &requirements {
++                    let setattr_only = is_setattr_only(requirement);
++                    if setattr_only && any_declares {
++                        continue;
++                    }
                      let mut current = AttributeDeprecation::Missing;
 -                    let valid = self.evaluate(
+-                        &requirement,
 +                    self.unresolved = false;
 +                    self.possibly_missing = false;
 +                    let element_valid = self.evaluate(
-                         &requirement,
++                        requirement,
                          false,
                          deprecation.as_ref().map(|_| &mut current),
-@@ -356,25 +389,32 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+                     );
                      if let Some(deprecation) = deprecation.as_deref_mut() {
                          *deprecation = deprecation.intersection(db, current);
                      }
@@ -229,42 +270,54 @@ index 401ee8c6f6..801b656cac 100644
 +                    if !self.possibly_missing {
 +                        any_definitely_defined = true;
 +                    }
-+                    if element_valid {
-+                        accepted = true;
-+                        // Infer the value with the context of the first element that accepts it.
-+                        first_accepting_tcx.get_or_insert_with(|| self.infer_value_ty.last_tcx());
-+                    } else {
-+                        rejected = true;
++                    let tcx = self.infer_value_ty.last_tcx();
++                    match (setattr_only, element_valid) {
++                        (false, true) => {
++                            accepted = true;
++                            // Infer the value with the context of the first element that accepts it.
++                            first_accepting_tcx.get_or_insert(tcx);
++                        }
++                        (false, false) => rejected = true,
++                        (true, true) => {
++                            setattr_accepted = true;
++                            first_setattr_accepting_tcx.get_or_insert(tcx);
++                        }
++                        (true, false) => setattr_rejected = true,
                      }
                  }
 -                if valid {
 -                    self.infer_with_last_context(emit_diagnostics);
 +                self.defer_possibly_missing = enclosing_defer;
++                let resolved = accepted || rejected || setattr_accepted || setattr_rejected;
 +                // As for a read, the attribute is only possibly missing on the intersection if no
 +                // element is sure to have it.
 +                self.possibly_missing = false;
-+                if (accepted || rejected) && !any_definitely_defined {
++                if resolved && !any_definitely_defined {
 +                    self.report_possibly_missing();
 +                }
-+                let valid_tcx = first_accepting_tcx.filter(|_| !rejected);
++                let valid_tcx = if any_declares {
++                    first_accepting_tcx.filter(|_| !rejected)
++                } else {
++                    first_setattr_accepting_tcx
++                };
 +                if let Some(tcx) = valid_tcx {
 +                    self.infer_value(tcx, emit_diagnostics);
                      self.validate_composite_final_assignment(*object_ty, emit_diagnostics);
                  } else {
                      let value_ty = self.infer_value(TypeContext::default(), emit_diagnostics);
-@@ -387,7 +427,10 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -387,7 +471,10 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                          );
                      }
                  }
 -                valid
 +                // An intersection none of whose elements has the attribute is itself unresolved,
 +                // so an enclosing intersection can skip it.
-+                self.unresolved = !accepted && !rejected;
++                self.unresolved = !resolved;
 +                valid_tcx.is_some()
              }
              AttributeWriteRequirement::Unconstrained => {
                  self.infer_value(TypeContext::default(), emit_diagnostics);
-@@ -407,6 +450,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -407,6 +494,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                      self.check_type_pair(value_ty, *write_ty, emit_diagnostics)
                  } else {
                      self.infer_value(TypeContext::default(), emit_diagnostics);
@@ -272,7 +325,7 @@ index 401ee8c6f6..801b656cac 100644
                      if emit_diagnostics {
                          self.report(AssignmentAttributeWriteDiagnostic::Unresolved {
                              with_period: true,
-@@ -679,6 +723,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -679,6 +767,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                      true
                  }
                  Err(CallDunderError::MethodNotAvailable) => {
@@ -280,7 +333,7 @@ index 401ee8c6f6..801b656cac 100644
                      if emit_diagnostics {
                          self.report(AssignmentAttributeWriteDiagnostic::Unresolved {
                              with_period: false,
-@@ -758,6 +803,9 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -758,6 +847,9 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                          false
                      }
                      Err(CallDunderError::MethodNotAvailable) => {
@@ -290,7 +343,7 @@ index 401ee8c6f6..801b656cac 100644
                          if emit_diagnostics {
                              self.report(if *has_instance_attribute {
                                  AssignmentAttributeWriteDiagnostic::CannotAssignToInstanceAttribute
-@@ -921,12 +969,12 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -921,12 +1013,12 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                  let value_ty = self.infer_value(TypeContext::new(Some(*ty)), false);
                  let valid = self.check_type_pair(value_ty, *ty, emit_diagnostics);
                  if *possibly_missing {
@@ -305,7 +358,7 @@ index 401ee8c6f6..801b656cac 100644
                  true
              }
          }
-@@ -961,12 +1009,12 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
+@@ -961,12 +1053,12 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                  }
                  let valid = self.check_type_pair(value_ty, *ty, emit_diagnostics);
                  if *possibly_missing {
