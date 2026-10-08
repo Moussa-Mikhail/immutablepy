@@ -24,6 +24,7 @@ from mut_check import check
 MUT_OWNER_OK = FIXTURES_DIR / "mut_check_field_inherit_mut_owner_ok.py"
 PLAIN_OWNER_BAD = FIXTURES_DIR / "mut_check_field_inherit_plain_owner_bad.py"
 METHOD_CALLS_BAD = FIXTURES_DIR / "mut_check_field_inherit_method_calls_bad.py"
+WRITE_THROUGH_MUT_OWNER_OK = FIXTURES_DIR / "mut_check_field_write_through_mut_owner_ok.py"
 HATCH_OK = FIXTURES_DIR / "mut_check_field_hatch_ok.py"
 HATCH_PLAIN_REF_BAD = FIXTURES_DIR / "mut_check_field_hatch_plain_ref_bad.py"
 
@@ -81,3 +82,15 @@ def test_mut_annotated_field_rejects_a_plain_reference() -> None:
 
     assert [d.code for d in diagnostics] == [ASSIGNMENT_CODE] * 2
     assert [d.line for d in diagnostics] == [16, 20]
+
+
+def test_writing_a_declared_field_through_a_mut_owner_is_permitted() -> None:
+    """Documents an upstream `ty` rule we currently rely on: an attribute write
+    on an intersection is accepted if *any* positive element accepts it, so
+    `MutMarker` has no say in writes through a `Mut` owner. If `ty` tightens
+    that rule, this test flags it and the marker may need a small adjustment --
+    see the fixture's docstring.
+    """
+    diagnostics = check(WRITE_THROUGH_MUT_OWNER_OK)
+
+    assert is_clean(diagnostics), diagnostics_text(diagnostics)
