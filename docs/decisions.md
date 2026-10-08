@@ -291,6 +291,45 @@ fields (range, severity, message), so it would consume `publishDiagnostics` dire
 with no formatting to reimplement; it just wouldn't reuse this CLI-subprocess code
 path.
 
+### Forking `ty` (supersedes "don't patch `ty`")
+
+Earlier text in this document treats `ty` as a black box we filter around. That is
+revised: the private binary is a **patched build of `ty`** (MIT-licensed), and new
+enforcement moves into it rather than into post-hoc filters and syntax-only passes.
+
+**Why.** Reads of `o.field` could be made to inherit `Mut`-ness as a type
+(`MutMarker.__getattr__`), because the marker is positive information that flows down
+the reference chain. A write through a *plain* owner cannot: rejecting it means the
+absence of a capability must mean something, but transparency requires unmarked `T`
+to equal plain `T`, and `ty` deliberately never consults `object.__setattr__`
+(`MRO_NO_OBJECT_FALLBACK`). So write enforcement is a use-site rule, and only a
+checker that knows every receiver's type can apply it exactly (chains like
+`a.b.c = v`, returns, calls). The custom pass sees syntax only. Owning `ty` also
+removes the `_filter` suppression layer and the `__getattr__` union trick, restores
+typo errors on `Mut` owners, and yields a language server for free.
+
+**Measured cost** (one sample, ty 0.0.85 base): a 104-line Rust patch plus mdtests
+applied with zero conflicts onto upstream `main` 156 commits later; build plus the
+full mdtest run took 1m41s warm (cold release about 5 min, 3.6 GB RAM); 499/499
+mdtests passed unchanged. The files involved still churn (about 20-26 commits each
+in four months), so larger edits to central code will conflict.
+
+**Rules that keep the fork cheap.**
+1. Keep `Mut[T]` represented as `Intersection[T, MutMarker]` inside the fork. Subtyping,
+   reads and display already work; the fork adds *rules* on top, not a new core type.
+2. New logic in new files (e.g. a `mutability` module); existing files get thin hooks.
+3. Maintain a patch series (`ty-patches/`), not a divergent branch, so each rebase says
+   which patch broke.
+4. Generic fixes live in separate patches and are upstreamed, shrinking the fork.
+5. Rebase on our schedule (the tool pins `ty`), gated on `ty`'s mdtests and our suite.
+6. Migrate `mut_check` rules into the fork gradually, one rule at a time.
+
+**First slice**: attribute-write enforcement (`o.f = v` where `o` is not `<: MutMarker`
+is an error unless `f` is annotated with an outer `Mut`).
+
+**Costs accepted.** Per-rebase work; lag behind upstream features and typeshed between
+rebases; a distinct binary name and per-platform builds if ever distributed.
+
 ### Intersection types (internal only)
 
 `ty` supports intersection types (`Intersection` from `ty_extensions`). The tool's
