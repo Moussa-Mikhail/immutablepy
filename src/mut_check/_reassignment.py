@@ -92,7 +92,7 @@ from ast import (
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, override
+from typing import Literal, Self, override
 
 from immutablepy import Mut
 from mut_check._ansi import BLUE, BOLD, RED, RESET
@@ -227,14 +227,14 @@ class _ReassignmentChecker(NodeVisitor):
         self._scope_stack: Mut[list[_Scope]] = []
         self._gating_scope: _GatingScope = tree
 
-    def _push_scope(self, scope: _Scope | None = None) -> None:
+    def _push_scope(self: Mut[Self], scope: _Scope | None = None) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scope_stack.append(self._scope)
         self._scope = scope if scope is not None else _Scope()
 
-    def _pop_scope(self) -> None:
+    def _pop_scope(self: Mut[Self]) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scope = self._scope_stack.pop()
 
-    def _visit_gated_function_like(self, node: FunctionDef | AsyncFunctionDef) -> None:
+    def _visit_gated_function_like(self: Mut[Self], node: FunctionDef | AsyncFunctionDef) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._push_scope(_param_scope(node.args))
         enclosing_gating_scope = self._gating_scope
         self._gating_scope = node
@@ -243,15 +243,15 @@ class _ReassignmentChecker(NodeVisitor):
         self._pop_scope()
 
     @override
-    def visit_FunctionDef(self, node: FunctionDef) -> None:
+    def visit_FunctionDef(self: Mut[Self], node: FunctionDef) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._visit_gated_function_like(node)
 
     @override
-    def visit_AsyncFunctionDef(self, node: AsyncFunctionDef) -> None:
+    def visit_AsyncFunctionDef(self: Mut[Self], node: AsyncFunctionDef) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._visit_gated_function_like(node)
 
     @override
-    def visit_Lambda(self, node: Lambda) -> None:
+    def visit_Lambda(self: Mut[Self], node: Lambda) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         # No gating scope here (unlike `_visit_gated_function_like`): a lambda
         # body is always a single `expr`, so it can never contain the
         # statements this checker flags violations on -- see `_GatingScope`'s
@@ -260,29 +260,29 @@ class _ReassignmentChecker(NodeVisitor):
         self.generic_visit(node)
         self._pop_scope()
 
-    def _scoped_generic_visit(self, node: AST) -> None:
+    def _scoped_generic_visit(self: Mut[Self], node: AST) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._push_scope()
         self.generic_visit(node)
         self._pop_scope()
 
     @override
-    def visit_ClassDef(self, node: ClassDef) -> None:
+    def visit_ClassDef(self: Mut[Self], node: ClassDef) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scoped_generic_visit(node)
 
     @override
-    def visit_ListComp(self, node: ListComp) -> None:
+    def visit_ListComp(self: Mut[Self], node: ListComp) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scoped_generic_visit(node)
 
     @override
-    def visit_SetComp(self, node: SetComp) -> None:
+    def visit_SetComp(self: Mut[Self], node: SetComp) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scoped_generic_visit(node)
 
     @override
-    def visit_DictComp(self, node: DictComp) -> None:
+    def visit_DictComp(self: Mut[Self], node: DictComp) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scoped_generic_visit(node)
 
     @override
-    def visit_GeneratorExp(self, node: GeneratorExp) -> None:
+    def visit_GeneratorExp(self: Mut[Self], node: GeneratorExp) -> None:  # type: ignore[misc]  # mypy rejects `Mut[Self]`
         self._scoped_generic_visit(node)
 
     def _record_violation(self, name_node: Name) -> None:
