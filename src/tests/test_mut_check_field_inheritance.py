@@ -11,10 +11,10 @@ An outer `Mut` on a field annotation is the escape hatch: that field is mutable
 through any owner, plain included (interior state like a memo). Initializing it
 with a fresh value is accepted; handing it a plain reference is not.
 
-What this does not cover: attribute *writes* through a plain owner (`p.field = v`)
--- `ty` checks those against the declared type, so they go unreported -- and a
-typo'd attribute name on a `Mut` owner (`__getattr__` makes every name resolve; the
-plain checkers still report it).
+Attribute *writes* through a plain owner (`p.field = v`) are rejected by the fork's
+`mutability-required` rule (ty-patches/0001), which needs the patched `ty`. Not
+covered: a typo'd attribute name on a `Mut` owner (`__getattr__` makes every name
+resolve; the plain checkers still report it).
 """
 
 from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
@@ -27,9 +27,12 @@ METHOD_CALLS_BAD = FIXTURES_DIR / "mut_check_field_inherit_method_calls_bad.py"
 WRITE_THROUGH_MUT_OWNER_OK = FIXTURES_DIR / "mut_check_field_write_through_mut_owner_ok.py"
 HATCH_OK = FIXTURES_DIR / "mut_check_field_hatch_ok.py"
 HATCH_PLAIN_REF_BAD = FIXTURES_DIR / "mut_check_field_hatch_plain_ref_bad.py"
+WRITE_PLAIN_OWNER_BAD = FIXTURES_DIR / "mut_check_field_write_plain_owner_bad.py"
+WRITE_HATCH_AND_CONSTRUCTOR_OK = FIXTURES_DIR / "mut_check_field_write_hatch_and_constructor_ok.py"
 
 ARGUMENT_CODE = "invalid-argument-type"
 ASSIGNMENT_CODE = "invalid-assignment"
+MUTABILITY_CODE = "mutability-required"
 
 
 def test_mutating_a_field_through_a_mut_owner_is_permitted() -> None:
@@ -92,5 +95,24 @@ def test_writing_a_declared_field_through_a_mut_owner_is_permitted() -> None:
     see the fixture's docstring.
     """
     diagnostics = check(WRITE_THROUGH_MUT_OWNER_OK)
+
+    assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_writing_a_field_through_a_plain_owner_is_rejected() -> None:
+    """`o.f = v` needs `Mut` on `o` (the fork's `mutability-required` rule): a
+    plain parameter, plain `self`, an augmented write and a chain -- exactly these.
+    """
+    diagnostics = check(WRITE_PLAIN_OWNER_BAD)
+
+    assert [d.code for d in diagnostics] == [MUTABILITY_CODE] * 3
+    assert [d.line for d in diagnostics] == [21, 25, 29]
+
+
+def test_field_writes_needing_no_mut_owner_are_permitted() -> None:
+    """A `Mut`-annotated field written through a plain owner, and constructor
+    writes to `self`.
+    """
+    diagnostics = check(WRITE_HATCH_AND_CONSTRUCTOR_OK)
 
     assert is_clean(diagnostics), diagnostics_text(diagnostics)
