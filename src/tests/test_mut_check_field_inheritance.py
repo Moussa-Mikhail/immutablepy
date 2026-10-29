@@ -28,6 +28,10 @@ WRITE_THROUGH_MUT_OWNER_OK = FIXTURES_DIR / "mut_check_field_write_through_mut_o
 HATCH_OK = FIXTURES_DIR / "mut_check_field_hatch_ok.py"
 HATCH_PLAIN_REF_BAD = FIXTURES_DIR / "mut_check_field_hatch_plain_ref_bad.py"
 WRITE_PLAIN_OWNER_BAD = FIXTURES_DIR / "mut_check_field_write_plain_owner_bad.py"
+CONSTRUCTOR_IMPLICIT_MUT_OK = FIXTURES_DIR / "mut_check_constructor_implicit_mut_ok.py"
+CONSTRUCTOR_OTHER_OWNER_BAD = FIXTURES_DIR / "mut_check_constructor_other_owner_bad.py"
+CLASS_CONSTRUCTOR_FRESH_OK = FIXTURES_DIR / "mut_check_class_constructor_fresh_ok.py"
+CLASS_CONSTRUCTOR_EXISTING_BAD = FIXTURES_DIR / "mut_check_class_constructor_existing_bad.py"
 WRITE_HATCH_AND_CONSTRUCTOR_OK = FIXTURES_DIR / "mut_check_field_write_hatch_and_constructor_ok.py"
 
 ARGUMENT_CODE = "invalid-argument-type"
@@ -116,3 +120,34 @@ def test_field_writes_needing_no_mut_owner_are_permitted() -> None:
     diagnostics = check(WRITE_HATCH_AND_CONSTRUCTOR_OK)
 
     assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_initializers_have_an_implicitly_mut_self() -> None:
+    """`__init__` and `__post_init__` write, mutate in place and call `Mut[Self]`
+    methods on `self` without an annotation.
+    """
+    diagnostics = check(CONSTRUCTOR_IMPLICIT_MUT_OK)
+
+    assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_instantiating_through_cls_is_a_fresh_value() -> None:
+    """`cls()` and `super().__new__(cls)` can be bound to a `Mut` local."""
+    diagnostics = check(CLASS_CONSTRUCTOR_FRESH_OK)
+
+    assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_an_existing_object_in_a_classmethod_is_not_fresh() -> None:
+    """Only the instantiation is exempt, not any value inside a classmethod."""
+    diagnostics = check(CLASS_CONSTRUCTOR_EXISTING_BAD)
+
+    assert [d.code for d in diagnostics] == [ASSIGNMENT_CODE]
+
+
+def test_an_initializer_does_not_make_other_objects_mut() -> None:
+    """The implicit `Mut` is only for the object under construction."""
+    diagnostics = check(CONSTRUCTOR_OTHER_OWNER_BAD)
+
+    assert [d.code for d in diagnostics] == [MUTABILITY_CODE]
+    assert [d.line for d in diagnostics] == [14]

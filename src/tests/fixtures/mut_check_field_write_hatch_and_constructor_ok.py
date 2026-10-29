@@ -2,8 +2,8 @@
 
 Writes that need no `Mut` owner: a field annotated with an outer `Mut` is
 writable through any owner (interior mutability), and `self.x = ...` inside
-`__init__`/`__post_init__`/`__new__` is exempt (placeholder for the undesigned
-constructor-write rule).
+`__init__`/`__post_init__` needs no annotation (their `self` is implicitly `Mut`). A fresh
+value written to a `Mut` field is accepted through a `Mut` owner too.
 """
 
 from immutablepy import Mut
@@ -25,4 +25,8 @@ class Counter:
 
 
 def reset(c: Counter) -> None:
+    c.hits = []
+
+
+def reset_through_mut_owner(c: Mut[Counter]) -> None:
     c.hits = []
