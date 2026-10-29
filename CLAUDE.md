@@ -153,5 +153,3 @@ CLI-only today: `immut check --untyped=<mode>`. No config-file support yet
 - Stdlib stubs: scope and initial coverage not yet determined.
 - Untyped-code handling config file: `pyproject.toml`/`ty.toml`-style support for the
   `untyped` mode, on top of today's CLI-only flag.
-- Augmented assignment (`total += i`) on a *mutable* type with a custom `__iadd__`
-  returning a fresh, unmarked value: open gap, no fixture yet.

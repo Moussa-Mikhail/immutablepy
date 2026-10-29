@@ -37,6 +37,8 @@ BUILTIN_CONSTRUCTOR = FIXTURES_DIR / "mut_check_filter_builtin_constructor.py"
 FUNCTION_CALL_NOT_EXEMPT = FIXTURES_DIR / "mut_check_filter_function_call_not_exempt.py"
 NESTED_MISMATCH = FIXTURES_DIR / "mut_check_filter_nested_mismatch_not_suppressed.py"
 NESTED_MATCH = FIXTURES_DIR / "mut_check_filter_nested_match_is_clean.py"
+AUGMENTED_INPLACE_OK = FIXTURES_DIR / "mut_check_filter_augmented_inplace_ok.py"
+AUGMENTED_FRESH_UNMARKED_BAD = FIXTURES_DIR / "mut_check_filter_augmented_fresh_unmarked_bad.py"
 
 
 def test_int_literal_satisfies_mut() -> None:
@@ -131,3 +133,17 @@ def test_nested_match_is_clean() -> None:
     diagnostics = check(NESTED_MATCH)
 
     assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_augmented_assignment_keeps_a_mut_target_when_iadd_returns_self_or_mut() -> None:
+    """`+=` is clean for `list`, `-> Self`, `-> Mut[...]` and immutable targets."""
+    diagnostics = check(AUGMENTED_INPLACE_OK)
+
+    assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_augmented_assignment_with_a_plain_iadd_return_is_rejected() -> None:
+    """The declared return type decides, not the body: a returned `Fresh()` is not exempt."""
+    diagnostics = check(AUGMENTED_FRESH_UNMARKED_BAD)
+
+    assert [(d.code, d.line) for d in diagnostics] == [("invalid-assignment", 16)]

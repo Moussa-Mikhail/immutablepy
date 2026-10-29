@@ -421,9 +421,14 @@ scope regardless of whether this one diagnostic is shown (confirmed via `reveal_
 so suppressing it loosens nothing real. `mut_check._immutable.filter_immutable_type_exemption`
 separately falls back to the primary message shape (`Object of type \`X\` is not
 assignable to \`Mut[`) when the info line is missing, covering augmented assignment
-(`total += i`) for immutable `X`. Augmented assignment on a *mutable* `X` (e.g. a
-custom `__iadd__` returning a fresh, unmarked value) remains an open gap — no fixture
-exercises it yet.
+(`total += i`) for immutable `X`.
+
+Augmented assignment on a *mutable* `X` rebinds the target to whatever `__iadd__` returns,
+so the declared return type decides, like any function result: `-> Self` (what the
+vendored `list` stub does), `-> Mut[X]` and immutable types keep a `Mut` target clean, while
+`-> X` is rejected even when the body returns a fresh `X()`. This follows "no implicit
+inference from bodies" and needs no filter change; `ty` words the error "Augmented
+assignment produces a value of type `X`". Pinned by `mut_check_filter_augmented_*`.
 
 The custom pass still owns: transitivity/reachability and constructor writes — these aren't type-compatibility questions. Its first piece
 now exists (`mut_check._reassignment`): plain-local/parameter reassignment without
