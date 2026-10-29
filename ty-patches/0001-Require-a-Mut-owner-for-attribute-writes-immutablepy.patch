@@ -1,0 +1,383 @@
+From d6e8bac28a0d65046c55201c3c12815ba090fb25 Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Wed, 28 Oct 2026 19:35:30 -0500
+Subject: [PATCH] Require a `Mut` owner for attribute writes (immutablepy)
+
+`o.f = v` is an error unless `o` carries `immutablepy.MutMarker` or the field
+is itself declared `Mut`. Independent of value assignability. Inert unless
+`immutablepy` is importable; constructors may write their own object.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01LZE7nVZcw4oeS4tv1sfLB6
+---
+ .../resources/mdtest/mutability.md            | 152 ++++++++++++++++++
+ crates/ty_python_semantic/src/types.rs        |   1 +
+ .../src/types/diagnostic.rs                   |  26 +++
+ .../infer/builder/attribute_assignment.rs     |  41 ++++-
+ .../src/types/mutability.rs                   |  64 ++++++++
+ 5 files changed, 283 insertions(+), 1 deletion(-)
+ create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability.md
+ create mode 100644 crates/ty_python_semantic/src/types/mutability.rs
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability.md b/crates/ty_python_semantic/resources/mdtest/mutability.md
+new file mode 100644
+index 0000000000..fd8ecf7ddb
+--- /dev/null
++++ b/crates/ty_python_semantic/resources/mdtest/mutability.md
+@@ -0,0 +1,152 @@
++# Attribute writes require a `Mut` owner
++
++```toml
++[environment]
++python-version = "3.13"
++```
++
++Writing `o.f = v` requires `o` to be an intersection containing `immutablepy.MutMarker`, unless the
++field is itself declared with an outer `Mut`.
++
++## Plain and `Mut` owners
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    x: int = 0
++
++def plain(b: Box):
++    b.x = 1  # error: [mutability-required]
++
++def mutable(b: Mut[Box]):
++    b.x = 1
++```
++
++## Value compatibility is still checked
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    x: int = 0
++
++def mutable(b: Mut[Box]):
++    b.x = "a"  # error: [invalid-assignment]
++```
++
++## A field declared `Mut` is writable through any owner
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Counter:
++    memo: Mut[dict[str, int]]
++    plain: dict[str, int]
++
++def read_only(c: Counter, d: Mut[dict[str, int]]):
++    c.memo = d
++    c.plain = d  # error: [mutability-required]
++```
++
++## Unions require every member to be `Mut`
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class A:
++    x: int = 0
++
++class B:
++    x: int = 0
++
++def both(o: Mut[A] | Mut[B]):
++    o.x = 1
++
++def one(o: Mut[A] | B):
++    o.x = 1  # error: [mutability-required]
++```
++
++## Dynamic owners are not flagged
++
++```py
++from typing import Any
++
++def f(o: Any):
++    o.x = 1
++```
++
++## Constructors may write their own object
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    x: int
++
++    def __init__(self) -> None:
++        self.x = 0
++
++    def reset(self) -> None:
++        self.x = 0  # error: [mutability-required]
++```
++
++## Inert when `immutablepy` is not importable
++
++```py
++class Box:
++    x: int = 0
++
++def f(b: Box):
++    b.x = 1
++```
+diff --git a/crates/ty_python_semantic/src/types.rs b/crates/ty_python_semantic/src/types.rs
+index 8dd5d84f97..699bd7f3f8 100644
+--- a/crates/ty_python_semantic/src/types.rs
++++ b/crates/ty_python_semantic/src/types.rs
+@@ -162,6 +162,7 @@ mod match_pattern;
+ mod member;
+ mod method;
+ mod mro;
++mod mutability;
+ pub(crate) mod narrow;
+ mod newtype;
+ mod overrides;
+diff --git a/crates/ty_python_semantic/src/types/diagnostic.rs b/crates/ty_python_semantic/src/types/diagnostic.rs
+index 5dd29c78d8..2ccbd12156 100644
+--- a/crates/ty_python_semantic/src/types/diagnostic.rs
++++ b/crates/ty_python_semantic/src/types/diagnostic.rs
+@@ -99,6 +99,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
+     registry.register_lint(&INVALID_YIELD);
+     registry.register_lint(&UNSOUND_YIELD);
+     registry.register_lint(&INVALID_ASSIGNMENT);
++    registry.register_lint(&MUTABILITY_REQUIRED);
+     registry.register_lint(&UNSOUND_ASSIGNMENT);
+     registry.register_lint(&INVALID_AWAIT);
+     registry.register_lint(&INVALID_BASE);
+@@ -508,6 +509,15 @@ declare_lint! {
+     }
+ }
+ 
++declare_lint! {
++    /// Detects attribute writes through an owner that is not `Mut`.
++    pub(crate) static MUTABILITY_REQUIRED = {
++        summary: "detects attribute writes through an owner that is not `Mut`",
++        status: LintStatus::stable("0.0.85"),
++        default_level: Level::Error,
++    }
++}
++
+ declare_lint! {
+     #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
+     pub(crate) static UNSOUND_ASSIGNMENT = {
+@@ -2311,6 +2321,22 @@ pub(super) fn report_unsound_assignment<'db>(
+     diagnostic.help("Consider using an `assert` to narrow the type before assigning it");
+ }
+ 
++pub(super) fn report_mutability_required(
++    context: &InferContext,
++    range: TextRange,
++    owner_ty: Type,
++    attribute_name: &str,
++) {
++    let db = context.db();
++    let env = &context.program_environment();
++    if let Some(builder) = context.report_lint(&MUTABILITY_REQUIRED, range) {
++        builder.into_diagnostic(format_args!(
++            "Cannot assign to attribute `{attribute_name}` on a value of type `{}` that is not `Mut`",
++            owner_ty.display(db, env),
++        ));
++    }
++}
++
+ pub(super) fn report_invalid_attribute_assignment(
+     context: &InferContext,
+     range: TextRange,
+diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+index 648db51649..3f1fff8cc1 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+@@ -16,16 +16,43 @@ use crate::types::class::FrozenDataclassDispatch;
+ use crate::types::dedicated::pydantic;
+ use crate::types::diagnostic::{
+     DEPRECATED, INVALID_ASSIGNMENT, INVALID_ATTRIBUTE_ACCESS, MISSING_SLOT, UNRESOLVED_ATTRIBUTE,
+-    report_bad_dunder_set_call, report_invalid_attribute_assignment,
++    report_bad_dunder_set_call, report_invalid_attribute_assignment, report_mutability_required,
+     report_possibly_missing_attribute,
+ };
++use crate::types::mutability;
+ use crate::types::{
+     CallDunderError, DisplaySettings, MemberLookupPolicy, PropertyDeprecations, Type, TypeContext,
+     TypeQualifiers,
+ };
+ use crate::{Db, ProgramEnvironment};
++use ty_module_resolver::ModuleName;
+ 
+ impl<'db> TypeInferenceBuilder<'db, '_> {
++    /// The owner-capability check only applies where `immutablepy` is importable.
++    fn mutability_checks_enabled(&self) -> bool {
++        ModuleName::new_static("immutablepy")
++            .is_some_and(|name| self.module_type_from_name(&name).is_some())
++    }
++
++    /// Constructors write the object they are building; how that is permitted is not designed yet.
++    fn is_constructor_self_write(&self, target: &ast::ExprAttribute) -> bool {
++        let Some(function) = self.current_function_definition() else {
++            return false;
++        };
++        if !matches!(
++            function.name.as_str(),
++            "__init__" | "__post_init__" | "__new__"
++        ) {
++            return false;
++        }
++        let first = function
++            .parameters
++            .iter_non_variadic_params()
++            .next()
++            .map(|parameter| parameter.name().as_str());
++        matches!(&*target.value, ast::Expr::Name(name) if Some(name.id.as_str()) == first)
++    }
++
+     /// Make sure that the attribute assignment `obj.attribute = value` is valid.
+     ///
+     /// `target` is the node for the left-hand side, `object_ty` is the type of `obj`, `attribute` is
+@@ -41,6 +68,18 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
+         emit_diagnostics: bool,
+     ) -> bool {
+         let db = self.db();
++        if emit_diagnostics
++            && self.mutability_checks_enabled()
++            && !self.is_constructor_self_write(target)
++            && mutability::write_requires_mut_owner(
++                db,
++                self.program_environment(),
++                object_ty,
++                attribute,
++            )
++        {
++            report_mutability_required(&self.context, target.range(), object_ty, attribute);
++        }
+         let requirement =
+             attribute_write_requirement(db, self.program_environment(), object_ty, attribute, None);
+         let mut deprecation = (emit_diagnostics && self.context.is_lint_enabled(&DEPRECATED))
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+new file mode 100644
+index 0000000000..3fd753b2fb
+--- /dev/null
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -0,0 +1,64 @@
++//! Owner-capability check for attribute writes (immutablepy fork only).
++//!
++//! `o.f = v` requires `o` to be `Mut[...]`, i.e. an intersection containing `immutablepy.MutMarker`,
++//! unless the field itself was declared with an outer `Mut` (interior mutability). This is
++//! independent of whether `v` is assignable to the field's type.
++
++use ty_module_resolver::file_to_module;
++
++use crate::types::{ClassType, MemberLookupPolicy, Type};
++use crate::{Db, ProgramEnvironment};
++
++use crate::place::{DefinedPlace, Place};
++
++const MUT_MARKER_MODULE: &str = "immutablepy";
++const MUT_MARKER_CLASS: &str = "MutMarker";
++
++fn is_mut_marker_class(db: &dyn Db, class: ClassType<'_>) -> bool {
++    class.name(db).as_str() == MUT_MARKER_CLASS
++        && file_to_module(
++            db,
++            class.class_literal(db).program_file(db).resolver_file(db),
++        )
++        .is_some_and(|module| module.name(db).as_str() == MUT_MARKER_MODULE)
++}
++
++/// Whether `ty` is guaranteed to carry `MutMarker` (every union member must).
++pub(super) fn carries_mut_marker<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    ty: Type<'db>,
++) -> bool {
++    match ty.resolve_type_alias(db) {
++        Type::Intersection(intersection) => intersection
++            .positive(db)
++            .iter()
++            .any(|member| carries_mut_marker(db, env, *member)),
++        Type::Union(union) => union
++            .elements(db)
++            .iter()
++            .all(|member| carries_mut_marker(db, env, *member)),
++        other => other
++            .nominal_class(db, env)
++            .is_some_and(|class| is_mut_marker_class(db, class)),
++    }
++}
++
++/// Whether writing `attribute` on `owner` lacks the required mutability: the owner is not `Mut`
++/// and the field is not itself declared `Mut`.
++pub(super) fn write_requires_mut_owner<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    owner: Type<'db>,
++    attribute: &str,
++) -> bool {
++    if owner.is_dynamic() || carries_mut_marker(db, env, owner) {
++        return false;
++    }
++    let member = owner.member_lookup_with_policy(db, env, attribute, MemberLookupPolicy::default());
++    match member.place {
++        Place::Defined(DefinedPlace { ty, .. }) => !carries_mut_marker(db, env, ty),
++        // Unresolved attributes are reported by the ordinary write check.
++        Place::Undefined => false,
++    }
++}
+-- 
+2.56.0
+

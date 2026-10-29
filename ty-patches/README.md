@@ -1,8 +1,8 @@
 # ty patch series
 
 Patches against `astral-sh/ruff` (where `ty` lives), applied in order with
-`git am --3way`. `BASE` pins the ty release and the ruff commit it was cut from
-(the ruff SHA is the `ruff` submodule pointer at that tag of `astral-sh/ty`).
+`git am --3way`. `BASE` pins the ty release and the ruff commit it was cut from (the ruff SHA is the `ruff` submodule
+pointer at that tag of `astral-sh/ty`).
 
 Rules, so rebases stay cheap (see docs/decisions.md, "Forking `ty`"):
 
@@ -17,4 +17,8 @@ mdtest` plus `./check.sh`, then regenerate the series with `git format-patch`.
 
 | Patch | Kind | Upstream |
 |---|---|---|
-| 0001 intersection writes require every declaring element | generic | not yet filed |
+| 0001 attribute writes require a `Mut` owner | immutablepy-specific | not applicable |
+
+Rejected upstream, don't re-add: requiring every declaring element of an intersection to accept an
+attribute write (astral-sh/ruff#29804, astral-sh/ty#4862). `A & B <: A` must accept writes valid for
+`A` alone; owner capability is a separate question, handled by 0001.
