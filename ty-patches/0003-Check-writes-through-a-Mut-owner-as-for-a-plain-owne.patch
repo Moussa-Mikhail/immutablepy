@@ -1,0 +1,89 @@
+From 9015b934b8323160ad5aa015b7f2fdc8da44e6c5 Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Wed, 28 Oct 2026 22:56:45 -0500
+Subject: [PATCH 3/3] Check writes through a Mut owner as for a plain owner
+ (immutablepy)
+
+`MutMarker` only grants the capability to write. Strip it from the owner before
+the ordinary attribute-write check, so a write through `X & MutMarker` is
+validated and reported exactly as through `X`: the declared field type is
+named in the diagnostic (`... attribute `memo` of type `Mut[...]``) instead of
+a composite "on type `X & MutMarker`" message that hides it.
+---
+ .../resources/mdtest/mutability.md            |  5 +++-
+ .../infer/builder/attribute_assignment.rs     |  2 ++
+ .../src/types/mutability.rs                   | 30 +++++++++++++++++++
+ 3 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability.md b/crates/ty_python_semantic/resources/mdtest/mutability.md
+index e0550cc20f..c5f149e9b3 100644
+--- a/crates/ty_python_semantic/resources/mdtest/mutability.md
++++ b/crates/ty_python_semantic/resources/mdtest/mutability.md
+@@ -52,9 +52,12 @@ class Box:
+     x: int = 0
+ 
+ def mutable(b: Mut[Box]):
+-    b.x = "a"  # error: [invalid-assignment]
++    b.x = "a"  # error: [invalid-assignment] "Object of type `Literal["a"]` is not assignable to attribute `x` of type `int`"
+ ```
+ 
++The diagnostic names the field's declared type, as it would for a plain `Box`: the `Mut` marker
++only grants the capability to write and does not change how the value is checked.
++
+ ## A field declared `Mut` is writable through any owner
+ 
+ `immutablepy.pyi`:
+diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+index fe6c5377b6..a67752964a 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+@@ -60,6 +60,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
+         {
+             report_mutability_required(&self.context, target.range(), object_ty, attribute);
+         }
++        // The marker already did its job above; check the write as for a plain owner.
++        let object_ty = mutability::without_mut_marker(db, self.program_environment(), object_ty);
+         let requirement =
+             attribute_write_requirement(db, self.program_environment(), object_ty, attribute, None);
+         let mut deprecation = (emit_diagnostics && self.context.is_lint_enabled(&DEPRECATED))
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index 9f80658338..f798bfb52e 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -102,3 +102,33 @@ pub(super) fn implicit_receiver_type<'db>(
+         .add_positive(marker)
+         .build()
+ }
++
++/// `owner` without its `MutMarker` members.
++///
++/// The marker only grants the capability to write; the ordinary assignment check should see the
++/// same owner it would for a plain object, so declared field types and diagnostics read the same
++/// through `X` and `Mut[X]`.
++pub(super) fn without_mut_marker<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    owner: Type<'db>,
++) -> Type<'db> {
++    let Type::Intersection(intersection) = owner.resolve_type_alias(db) else {
++        return owner;
++    };
++    let is_marker = |ty: &Type<'db>| {
++        ty.nominal_class(db, env)
++            .is_some_and(|class| is_mut_marker_class(db, class))
++    };
++    if !intersection.positive(db).iter().any(is_marker) {
++        return owner;
++    }
++    let mut builder = IntersectionBuilder::new(db, env);
++    for ty in intersection.positive(db).iter().filter(|ty| !is_marker(ty)) {
++        builder.add_positive_in_place(*ty);
++    }
++    for ty in intersection.negative(db) {
++        builder.add_negative_in_place(*ty);
++    }
++    builder.build()
++}
+-- 
+2.56.0
+

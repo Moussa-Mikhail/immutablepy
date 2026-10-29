@@ -1,0 +1,211 @@
+From 92025e6256ed0946820c03a5f55b3c358b665193 Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Wed, 28 Oct 2026 22:47:58 -0500
+Subject: [PATCH 2/3] Treat the receiver of __init__ and __post_init__ as Mut
+ (immutablepy)
+
+An initializer builds the object it is given, so its unannotated `self` is
+`Self & MutMarker`, as if declared `self: Mut[Self]`. Writes and mutating calls
+through `self` are then accepted without a special case, and the syntactic
+constructor exemption from the previous patch is removed. Inert unless
+`immutablepy` is importable.
+---
+ .../resources/mdtest/mutability.md            | 36 ++++++++++++++-
+ .../infer/builder/attribute_assignment.rs     | 20 --------
+ .../src/types/infer/builder/function.rs       | 10 +++-
+ .../src/types/mutability.rs                   | 46 +++++++++++++++++--
+ 4 files changed, 87 insertions(+), 25 deletions(-)
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability.md b/crates/ty_python_semantic/resources/mdtest/mutability.md
+index fd8ecf7ddb..e0550cc20f 100644
+--- a/crates/ty_python_semantic/resources/mdtest/mutability.md
++++ b/crates/ty_python_semantic/resources/mdtest/mutability.md
+@@ -116,7 +116,10 @@ def f(o: Any):
+     o.x = 1
+ ```
+ 
+-## Constructors may write their own object
++## Initializers receive an implicitly `Mut` `self`
++
++`__init__` and `__post_init__` build the object they are given, so their unannotated `self` is
++implicitly `Mut`, as if it were declared `self: Mut[Self]`. Other methods keep a plain `self`.
+ 
+ `immutablepy.pyi`:
+ 
+@@ -135,12 +138,43 @@ class Box:
+     x: int
+ 
+     def __init__(self) -> None:
++        reveal_type(self)  # revealed: Self@__init__ & MutMarker
+         self.x = 0
+ 
++    def __post_init__(self) -> None:
++        self.x = 1
++
+     def reset(self) -> None:
++        reveal_type(self)  # revealed: Self@reset
+         self.x = 0  # error: [mutability-required]
+ ```
+ 
++## An initializer's implicit `Mut` covers only its own `self`
++
++Writing to another object from an initializer still needs that object to be `Mut`.
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    x: int
++
++    def __init__(self, other: "Box", mine: Mut["Box"]) -> None:
++        other.x = 1  # error: [mutability-required]
++        mine.x = 1
++        self.x = 2
++```
++
+ ## Inert when `immutablepy` is not importable
+ 
+ ```py
+diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+index 3f1fff8cc1..fe6c5377b6 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+@@ -34,25 +34,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
+             .is_some_and(|name| self.module_type_from_name(&name).is_some())
+     }
+ 
+-    /// Constructors write the object they are building; how that is permitted is not designed yet.
+-    fn is_constructor_self_write(&self, target: &ast::ExprAttribute) -> bool {
+-        let Some(function) = self.current_function_definition() else {
+-            return false;
+-        };
+-        if !matches!(
+-            function.name.as_str(),
+-            "__init__" | "__post_init__" | "__new__"
+-        ) {
+-            return false;
+-        }
+-        let first = function
+-            .parameters
+-            .iter_non_variadic_params()
+-            .next()
+-            .map(|parameter| parameter.name().as_str());
+-        matches!(&*target.value, ast::Expr::Name(name) if Some(name.id.as_str()) == first)
+-    }
+-
+     /// Make sure that the attribute assignment `obj.attribute = value` is valid.
+     ///
+     /// `target` is the node for the left-hand side, `object_ty` is the type of `obj`, `attribute` is
+@@ -70,7 +51,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
+         let db = self.db();
+         if emit_diagnostics
+             && self.mutability_checks_enabled()
+-            && !self.is_constructor_self_write(target)
+             && mutability::write_requires_mut_owner(
+                 db,
+                 self.program_environment(),
+diff --git a/crates/ty_python_semantic/src/types/infer/builder/function.rs b/crates/ty_python_semantic/src/types/infer/builder/function.rs
+index 9a1ed63ac7..297d90253e 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder/function.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder/function.rs
+@@ -43,6 +43,7 @@ use crate::{
+         },
+         infer_definition_types,
+         list_members::all_members,
++        mutability,
+         relation::TypeRelation,
+         signatures::{ReturnCallableTypeVarScope, function_signature_expression_type},
+         tuple::{TupleSpec, TupleSpecBuilder, TupleType},
+@@ -1337,7 +1338,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+             MethodReceiverKind::Class => typing_self.map(|typing_self| {
+                 SubclassOfType::from(db, env, SubclassOfInner::TypeVar(typing_self))
+             }),
+-            MethodReceiverKind::Instance => typing_self.map(Type::TypeVar),
++            MethodReceiverKind::Instance => typing_self.map(|typing_self| {
++                mutability::implicit_receiver_type(
++                    db,
++                    env,
++                    function_node.name.as_str(),
++                    Type::TypeVar(typing_self),
++                )
++            }),
+         }
+     }
+ 
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index 3fd753b2fb..9f80658338 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -4,12 +4,15 @@
+ //! unless the field itself was declared with an outer `Mut` (interior mutability). This is
+ //! independent of whether `v` is assignable to the field's type.
+ 
+-use ty_module_resolver::file_to_module;
++use ty_module_resolver::{ModuleName, file_to_module, resolve_module_confident};
++use ty_python_core::ProgramFile;
+ 
+-use crate::types::{ClassType, MemberLookupPolicy, Type};
++use crate::place::{DefinedPlace, Place, imported_symbol};
++use crate::types::{ClassType, IntersectionBuilder, MemberLookupPolicy, Type};
+ use crate::{Db, ProgramEnvironment};
+ 
+-use crate::place::{DefinedPlace, Place};
++/// Methods whose receiver is the object under construction.
++const INITIALIZERS: [&str; 2] = ["__init__", "__post_init__"];
+ 
+ const MUT_MARKER_MODULE: &str = "immutablepy";
+ const MUT_MARKER_CLASS: &str = "MutMarker";
+@@ -62,3 +65,40 @@ pub(super) fn write_requires_mut_owner<'db>(
+         Place::Undefined => false,
+     }
+ }
++
++/// The instance type of `immutablepy.MutMarker`, if `immutablepy` is importable.
++fn mut_marker_instance<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
++    let name = ModuleName::new_static(MUT_MARKER_MODULE)?;
++    let module = resolve_module_confident(db, env.resolver_environment(db), &name)?;
++    let file = ProgramFile::new(db, module.file(db)?, env.program(db));
++    match imported_symbol(db, env, Some(file), MUT_MARKER_CLASS, None).place {
++        Place::Defined(DefinedPlace {
++            ty: Type::ClassLiteral(class),
++            ..
++        }) => Some(class.to_non_generic_instance(db, env)),
++        _ => None,
++    }
++}
++
++/// The type of the unannotated receiver of the method `name`.
++///
++/// An initializer writes and mutates the object it is building, so its receiver is implicitly
++/// `Mut`: `self` in `__init__` is `Self & MutMarker`, as if declared `self: Mut[Self]`. Without
++/// `immutablepy` there is no marker and the receiver is unchanged.
++pub(super) fn implicit_receiver_type<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    name: &str,
++    receiver: Type<'db>,
++) -> Type<'db> {
++    if !INITIALIZERS.contains(&name) {
++        return receiver;
++    }
++    let Some(marker) = mut_marker_instance(db, env) else {
++        return receiver;
++    };
++    IntersectionBuilder::new(db, env)
++        .add_positive(receiver)
++        .add_positive(marker)
++        .build()
++}
+-- 
+2.56.0
+

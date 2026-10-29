@@ -2,7 +2,8 @@
 # Build the patched `ty` and install it where `mut_check._ty` looks for it by default.
 # usage: ty-patches/build.sh [path-to-ruff-checkout]
 # Without a checkout, fetches ruff at the SHA pinned in BASE into <repo>/.ty-fork/ruff.
-# Applies the series (see apply.sh), builds `ty` in release mode, copies it to <repo>/.ty-fork/ty.
+# Applies the series (see apply.sh), builds `ty` in release mode, copies it to <repo>/.ty-fork/ty
+# with a ty.stamp hash of BASE and the patches.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/BASE"
@@ -16,3 +17,5 @@ fi
 cargo build --release --manifest-path "$ruff/Cargo.toml" -p ty
 mkdir -p "$here/../.ty-fork"
 cp "$ruff/target/release/ty" "$here/../.ty-fork/ty"
+# Records which patches built the binary, so `mut_check._ty` can tell when it is stale.
+cat "$here/BASE" "$here"/*.patch | sha256sum | cut -d' ' -f1 > "$here/../.ty-fork/ty.stamp"

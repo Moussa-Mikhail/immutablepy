@@ -18,6 +18,8 @@ mdtest` plus `./check.sh`, then regenerate the series with `git format-patch`.
 | Patch | Kind | Upstream |
 |---|---|---|
 | 0001 attribute writes require a `Mut` owner | immutablepy-specific | not applicable |
+| 0002 `__init__`/`__post_init__` receive an implicitly `Mut` `self` | immutablepy-specific | not applicable |
+| 0003 writes through a `Mut` owner are checked as for a plain owner | immutablepy-specific | not applicable |
 
 Rejected upstream, don't re-add: requiring every declaring element of an intersection to accept an
 attribute write (astral-sh/ruff#29804, astral-sh/ty#4862). `A & B <: A` must accept writes valid for
