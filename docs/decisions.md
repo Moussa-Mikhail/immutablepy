@@ -324,8 +324,25 @@ in four months), so larger edits to central code will conflict.
 5. Rebase on our schedule (the tool pins `ty`), gated on `ty`'s mdtests and our suite.
 6. Migrate `mut_check` rules into the fork gradually, one rule at a time.
 
-**First slice**: attribute-write enforcement (`o.f = v` where `o` is not `<: MutMarker`
-is an error unless `f` is annotated with an outer `Mut`).
+**First slice** (built, `ty-patches/0001`, lint `mutability-required`): attribute-write
+enforcement. `o.f = v` is an error unless
+- the owner type carries `immutablepy.MutMarker` (any positive member of an intersection;
+  every member of a union), or
+- `f`, looked up on the plain owner, is itself declared with an outer `Mut` (interior
+  mutability).
+
+Owner capability is a rule of its own, independent of whether `v` is assignable to `f`'s
+type, so `A & B <: A` still accepts every write valid for `A` (maintainers rejected the
+alternative of making intersection writes require every element, astral-sh/ruff#29804,
+astral-sh/ty#4862). Dynamic owners are never flagged, and the rule is inert unless
+`immutablepy` is importable, so plain `ty` code is unaffected. Constructor writes
+(`self.x = ...` in `__init__`/`__post_init__`/`__new__`) are exempt as a placeholder until
+that rule is designed. The patched binary is required: `mut_check._ty` raises if it is
+missing rather than falling back to stock `ty`, which would silently accept these writes.
+Marking a method `Mut[Self]` cascades to its callers and to overrides of non-`Mut` base
+methods, so stdlib classes meant to be subclassed need stubbing (`ast.NodeVisitor`'s
+methods take `self: Mut[Self]` in the vendored typeshed). mypy rejects explicit `self`
+annotations containing `Self`; it is only a compatibility target here.
 
 **Costs accepted.** Per-rebase work; lag behind upstream features and typeshed between
 rebases; a distinct binary name and per-platform builds if ever distributed.
@@ -377,8 +394,7 @@ assignable to \`Mut[`) when the info line is missing, covering augmented assignm
 custom `__iadd__` returning a fresh, unmarked value) remains an open gap — no fixture
 exercises it yet.
 
-The custom pass still owns: transitivity/reachability, attribute writes through a `Mut`
-owner, and constructor writes — these aren't type-compatibility questions. Its first piece
+The custom pass still owns: transitivity/reachability and constructor writes — these aren't type-compatibility questions. Its first piece
 now exists (`mut_check._reassignment`): plain-local/parameter reassignment without
 `Mut` — see "Locals require `Mut` for reassignment" below.
 
@@ -393,7 +409,7 @@ since there's nothing else to mutate.
 **Enforced by `mut_check._reassignment`** (`ty` has no notion of this at all — confirmed
 directly, it reports nothing for `for i in range(5): i += 1` with no `Mut` anywhere).
 Applies to locals and parameters, `ast.Name` targets only (attribute writes are a
-separate, not-yet-designed rule — a write requires `Mut` on the owner). A local's first
+separate rule, enforced in the `ty` fork — a write requires `Mut` on the owner). A local's first
 real assignment is always free, establishing it as non-`Mut` by default unless already
 declared otherwise; every assignment after that (plain or augmented — augmented always
 presupposes an existing value) needs `Mut`. Parameters have no free first assignment,

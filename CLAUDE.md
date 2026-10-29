@@ -32,8 +32,8 @@ Unannotated local `T` is read-only; reassignment (plain or augmented) requires `
 on the declaration. A local's *first* real assignment is always free. Parameters have
 no free first assignment. `for`/`with`/unpacking target bindings establish/preserve
 status but a subsequent reassignment inside the body is checked. Enforced by
-`mut_check._reassignment`, `ast.Name` targets only — attribute writes are a separate,
-not-yet-designed rule (a write requires `Mut` on the owner).
+`mut_check._reassignment`, `ast.Name` targets only — attribute writes are a separate
+rule, enforced in the patched `ty` (`mutability-required`: a write requires `Mut` on the owner).
 
 ### Immutable types always satisfy `Mut[T]`
 Any value of an immutable type — `int`, `str`, `bytes`, `float`, `bool`, `complex`,
@@ -97,7 +97,8 @@ Rust's `&mut Vec<&T>` vs `&mut Vec<&mut T>`.
 - Constructors (`__init__`, `__post_init__`, `__new__`, classmethod constructors) must be
   able to write the new object's fields — mechanism not yet designed (likely an implicit
   `Mut` on the object under construction). Nothing is locked afterward, so no escape
-  check is needed.
+  check is needed. Placeholder today: the patched `ty` exempts `self.x = ...` inside
+  `__init__`/`__post_init__`/`__new__` from the write rule.
 
 ### Protocols
 No locked fields means no class can lock a field a protocol claims is `Mut`; whether
@@ -158,8 +159,3 @@ CLI-only today: `immut check --untyped=<mode>`. No config-file support yet
   `untyped` mode, on top of today's CLI-only flag.
 - Augmented assignment (`total += i`) on a *mutable* type with a custom `__iadd__`
   returning a fresh, unmarked value: open gap, no fixture yet.
-- Attribute writes (`o.field = v`): "requires `Mut` on the owner" is not checked yet
-  (field *reads* are — `MutMarker.__getattr__` makes `o.field` inherit `o`'s `Mut`-ness;
-  see decisions.md's "Fields inherit mutability from the owner"). A write rule must
-  exempt fields annotated with an outer `Mut` (always mutable), so it needs the field's
-  annotation, not just the owner's name.
