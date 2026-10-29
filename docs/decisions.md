@@ -96,8 +96,8 @@ cost is avoided entirely.
   classmethod constructors) need to write the new object's fields. Originally framed as
   an escape check ("writable while the object hasn't escaped") because fields were
   locked afterward; with inherited mutability nothing is locked afterward, so the escape
-  check isn't needed -- only a way to grant constructors write permission on `self`
-  (likely an implicit `Mut`). Not yet designed.
+  check isn't needed -- only a way to grant constructors write permission on `self`.
+  Decided for `__init__`/`__post_init__`: see "Initializers have an implicit `Mut` self".
 
 ## Fields inherit mutability from the owner — no field locks
 
@@ -202,8 +202,8 @@ parameter, where it means "permission to mutate". Revisit if that reads confusin
 
 **Follow-ups (not done).**
 
-- Constructor writes: how a constructor gets write permission on its own object
-  (likely an implicit `Mut` on `self`). Replaces the construction-escape check.
+- Constructor writes: done for initializers (see "Initializers have an implicit `Mut`
+  self"); `__new__` and classmethod constructors remain open.
 - Attribute writes (`o.field = v`, also augmented): "requires `Mut` on the owner" is
   unchecked today (see above). Candidate: extend `_reassignment`'s per-scope permission
   map to `Attribute` targets rooted at a name; `self` is `Mut` when the method has
@@ -335,9 +335,10 @@ Owner capability is a rule of its own, independent of whether `v` is assignable 
 type, so `A & B <: A` still accepts every write valid for `A` (maintainers rejected the
 alternative of making intersection writes require every element, astral-sh/ruff#29804,
 astral-sh/ty#4862). Dynamic owners are never flagged, and the rule is inert unless
-`immutablepy` is importable, so plain `ty` code is unaffected. Constructor writes
-(`self.x = ...` in `__init__`/`__post_init__`/`__new__`) are exempt as a placeholder until
-that rule is designed. The patched binary is required: `mut_check._ty` raises if it is
+`immutablepy` is importable, so plain `ty` code is unaffected. Past the capability check, a write through `X & MutMarker` is validated as a write through
+plain `X` (patch 0003), so diagnostics name the declared field type, which
+`mut_check._filter` relies on to exempt a fresh value written to a `Mut` field. Initializers get an
+implicit `Mut` receiver (see "Initializers have an implicit `Mut` self"). The patched binary is required: `mut_check._ty` raises if it is
 missing rather than falling back to stock `ty`, which would silently accept these writes.
 Marking a method `Mut[Self]` cascades to its callers and to overrides of non-`Mut` base
 methods, so stdlib classes meant to be subclassed need stubbing (`ast.NodeVisitor`'s
@@ -346,6 +347,36 @@ annotations containing `Self`; it is only a compatibility target here.
 
 **Costs accepted.** Per-rebase work; lag behind upstream features and typeshed between
 rebases; a distinct binary name and per-platform builds if ever distributed.
+
+### Initializers have an implicit `Mut` self
+
+`__init__` and `__post_init__` receive the object they are building, so inside them an
+unannotated `self` is `Self & MutMarker`, as if declared `self: Mut[Self]` (fork patch
+0002, where `ty` infers the unannotated receiver). Writes, in-place mutation of fields and
+calls to `Mut[Self]` methods on `self` then follow from the ordinary rules, with no special
+case in the write check. An explicit `self` annotation wins.
+
+**Why implicit.** Requiring `self: Mut[Self]` on every `__init__` would be pure noise: no
+initializer can be called on a read-only object in a way that makes sense, and with
+inherited mutability nothing is locked after construction, so there is no escape to
+prevent. This is the one exception to "no type defaults to `Mut`", and it is a rule about
+the *role* of the receiver, not about a type.
+
+**Scope.** Only `self`. Other parameters, and objects built in locals, stay read-only
+unless annotated.
+
+**`__new__` and classmethod constructors.** An object built in a local is not given
+implicit `Mut`; it follows the ordinary rule that a construction site satisfies a `Mut`
+position. `mut_check._filter` therefore treats `cls(...)` (where `cls` is the first
+parameter of a classmethod or `__new__`), `super().__new__(...)` and `object.__new__(...)`
+as fresh, like naming the class, so `obj: Mut[Self] = cls()` passes. Before that they were
+rejected, since the filter only recognized a class named at the call site. A local still
+needs the explicit `Mut[Self]`; an unannotated `obj = cls()` stays read-only. The match is
+by name within the file, like the class-name match, so it is not scope-aware.
+
+**Known loophole.** The signature of `__init__` is unchanged, so `obj.__init__(...)` on a
+read-only reference is accepted. Calling an initializer a second time is already unusual
+and is left alone.
 
 ### Intersection types (internal only)
 

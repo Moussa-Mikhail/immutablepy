@@ -94,11 +94,9 @@ Rust's `&mut Vec<&T>` vs `&mut Vec<&mut T>`.
   `typing.Final` (no rebinding, even from the class's own methods), a read-only
   `@property`, or an immutable/read-only field type (`tuple`, `frozenset`, `Sequence`,
   `Mapping`). `mut_check` adds no lock of its own.
-- Constructors (`__init__`, `__post_init__`, `__new__`, classmethod constructors) must be
-  able to write the new object's fields — mechanism not yet designed (likely an implicit
-  `Mut` on the object under construction). Nothing is locked afterward, so no escape
-  check is needed. Placeholder today: the patched `ty` exempts `self.x = ...` inside
-  `__init__`/`__post_init__`/`__new__` from the write rule.
+- Initializers (`__init__`, `__post_init__`) get an implicit `Mut` on their unannotated
+  `self`, the one place `Mut` is implicit. Objects built in `__new__` or a classmethod use
+  `obj: Mut[Self] = cls()`. Details in `docs/decisions.md`.
 
 ### Protocols
 No locked fields means no class can lock a field a protocol claims is `Mut`; whether
@@ -118,7 +116,7 @@ unanalyzed third-party/untyped code.
 - Hybrid enforcement: `ty`'s native `Mut[T] <: T` checking, plus a custom filter
   (`mut_check._filter`, `mut_check._immutable`) that suppresses `ty`'s
   false-positive "plain `T` not assignable to `Mut[T]`" diagnostics at construction
-  sites, and a custom pass that owns transitivity/reachability and constructor writes
+  sites, and a custom pass that owns transitivity/reachability
   (not type-compatibility concerns `ty` can check).
 - Stdlib/third-party support: only genuinely mutable stdlib types (`list`, `dict`,
   `set`, `bytearray`, ...) need stubbing, via a vendored `stubs/typeshed` fork pointed
@@ -151,8 +149,6 @@ CLI-only today: `immut check --untyped=<mode>`. No config-file support yet
 
 ## Open
 
-- Constructor writes: how a constructor gets write permission on the object it's
-  building (likely an implicit `Mut` on `self`). Needs design.
 - Full backend integration: architecture decided and validated, not yet built.
 - Stdlib stubs: scope and initial coverage not yet determined.
 - Untyped-code handling config file: `pyproject.toml`/`ty.toml`-style support for the
