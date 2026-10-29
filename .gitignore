@@ -141,3 +141,6 @@ user_presets.toml
 # Pycharm
 .idea/
 /investigations/
+
+# Patched ty built by ty-patches/build.sh
+/.ty-fork/

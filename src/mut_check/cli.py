@@ -61,7 +61,11 @@ def main() -> int:
                 sys.stderr.write(_USAGE + "\n")
                 return 2
 
-            diagnostics = check(*paths, untyped=untyped)
+            try:
+                diagnostics = check(*paths, untyped=untyped)
+            except FileNotFoundError as error:
+                sys.stderr.write(f"error: {error}\n")
+                return 2
             if not diagnostics:
                 sys.stdout.write("All checks passed!\n")
                 return 0

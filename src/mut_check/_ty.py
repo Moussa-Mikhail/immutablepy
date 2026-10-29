@@ -21,6 +21,7 @@ on the header line), not just around it.
 This is the only module that knows the result comes from `ty` at all.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,9 @@ from mut_check._ansi import strip_ansi
 from mut_check._diagnostics import Diagnostic
 
 _TY_PROJECT_DIR = Path(__file__).resolve().parent / "_ty_project"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_FORK_BINARY = _REPO_ROOT / ".ty-fork" / "ty"
+_BUILD_SCRIPT = _REPO_ROOT / "ty-patches" / "build.sh"
 
 _HEADER = re.compile(r"^(error|warning|info)\[([a-z0-9-]+)\]:")
 _LOCATION = re.compile(r"^\s*--> (?P<file>.+):(?P<line>\d+):(?P<col>\d+)$")
@@ -62,13 +66,39 @@ def _parse(stdout: str) -> Mut[list[Diagnostic]]:
     return diagnostics
 
 
+def _build_fork() -> None:
+    """Build the patched `ty` from a source checkout, streaming progress to stderr."""
+    sys.stderr.write("patched ty not found; building it (first run fetches ruff and compiles, several minutes)\n")
+    result = subprocess.run(["bash", str(_BUILD_SCRIPT)], stdout=sys.stderr, check=False)  # noqa: S603, S607 # fixed argv
+    if result.returncode != 0:
+        msg = f"building the patched ty failed (exit {result.returncode}); see the output above"
+        raise FileNotFoundError(msg)
+
+
+def _launcher() -> list[str]:
+    """
+    Pick the patched `ty`: `IMMUT_TY`, else `ty-patches/build.sh`'s output, building it if absent.
+
+    There is no fallback to stock `ty`: it lacks the fork's rules (e.g. `mutability-required`),
+    so it would silently accept code the patched build rejects.
+    """
+    override = os.environ.get("IMMUT_TY")
+    if override is not None:
+        return [override]
+    if not _FORK_BINARY.is_file() and _BUILD_SCRIPT.is_file():
+        _build_fork()
+    if _FORK_BINARY.is_file():
+        return [str(_FORK_BINARY)]
+    msg = f"patched ty not found at {_FORK_BINARY}; build it with ty-patches/build.sh or set IMMUT_TY"
+    raise FileNotFoundError(msg)
+
+
 def run(*paths: str | Path) -> Mut[list[Diagnostic]]:
     """Run the private, intersection-based check against `paths`."""
+    launcher = _launcher()
     result = subprocess.run(  # noqa: S603 # fixed argv, no shell, `paths` are just file arguments
         [
-            sys.executable,
-            "-m",
-            "ty",
+            *launcher,
             "check",
             "--project",
             str(_TY_PROJECT_DIR),
