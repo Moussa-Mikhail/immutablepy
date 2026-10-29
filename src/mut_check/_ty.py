@@ -21,6 +21,7 @@ on the header line), not just around it.
 This is the only module that knows the result comes from `ty` at all.
 """
 
+import hashlib
 import os
 import re
 import subprocess
@@ -34,7 +35,9 @@ from mut_check._diagnostics import Diagnostic
 _TY_PROJECT_DIR = Path(__file__).resolve().parent / "_ty_project"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FORK_BINARY = _REPO_ROOT / ".ty-fork" / "ty"
-_BUILD_SCRIPT = _REPO_ROOT / "ty-patches" / "build.sh"
+_FORK_STAMP = _REPO_ROOT / ".ty-fork" / "ty.stamp"
+_PATCH_DIR = _REPO_ROOT / "ty-patches"
+_BUILD_SCRIPT = _PATCH_DIR / "build.sh"
 
 _HEADER = re.compile(r"^(error|warning|info)\[([a-z0-9-]+)\]:")
 _LOCATION = re.compile(r"^\s*--> (?P<file>.+):(?P<line>\d+):(?P<col>\d+)$")
@@ -66,9 +69,22 @@ def _parse(stdout: str) -> Mut[list[Diagnostic]]:
     return diagnostics
 
 
-def _build_fork() -> None:
+def _patch_series_hash() -> str:
+    """Hash `BASE` and the patches, matching what `build.sh` writes to `ty.stamp`."""
+    digest = hashlib.sha256()
+    for path in [_PATCH_DIR / "BASE", *sorted(_PATCH_DIR.glob("*.patch"))]:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _fork_is_current() -> bool:
+    """Say whether `.ty-fork/ty` was built from the patches as they are now."""
+    return _FORK_STAMP.is_file() and _FORK_STAMP.read_text().strip() == _patch_series_hash()
+
+
+def _build_fork(reason: str) -> None:
     """Build the patched `ty` from a source checkout, streaming progress to stderr."""
-    sys.stderr.write("patched ty not found; building it (first run fetches ruff and compiles, several minutes)\n")
+    sys.stderr.write(f"{reason}; building it (first run fetches ruff and compiles, several minutes)\n")
     result = subprocess.run(["bash", str(_BUILD_SCRIPT)], stdout=sys.stderr, check=False)  # noqa: S603, S607 # fixed argv
     if result.returncode != 0:
         msg = f"building the patched ty failed (exit {result.returncode}); see the output above"
@@ -77,7 +93,7 @@ def _build_fork() -> None:
 
 def _launcher() -> list[str]:
     """
-    Pick the patched `ty`: `IMMUT_TY`, else `ty-patches/build.sh`'s output, building it if absent.
+    Pick the patched `ty`: `IMMUT_TY`, else `ty-patches/build.sh`'s output, building it if absent or stale.
 
     There is no fallback to stock `ty`: it lacks the fork's rules (e.g. `mutability-required`),
     so it would silently accept code the patched build rejects.
@@ -85,8 +101,11 @@ def _launcher() -> list[str]:
     override = os.environ.get("IMMUT_TY")
     if override is not None:
         return [override]
-    if not _FORK_BINARY.is_file() and _BUILD_SCRIPT.is_file():
-        _build_fork()
+    if _BUILD_SCRIPT.is_file():
+        if not _FORK_BINARY.is_file():
+            _build_fork("patched ty not found")
+        elif not _fork_is_current():
+            _build_fork("patched ty is older than ty-patches/")
     if _FORK_BINARY.is_file():
         return [str(_FORK_BINARY)]
     msg = f"patched ty not found at {_FORK_BINARY}; build it with ty-patches/build.sh or set IMMUT_TY"

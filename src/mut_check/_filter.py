@@ -128,10 +128,36 @@ _FRESH_NODES = (
 _BUILTIN_CONSTRUCTORS = frozenset({"list", "dict", "set", "bytearray"})
 
 
+def _is_allocation(func: ast.expr) -> bool:
+    """Say whether `func` is `super().__new__` or `object.__new__`, which allocate a fresh instance."""
+    if not (isinstance(func, ast.Attribute) and func.attr == "__new__"):
+        return False
+    receiver = func.value
+    if isinstance(receiver, ast.Name):
+        return receiver.id == "object"
+    return isinstance(receiver, ast.Call) and isinstance(receiver.func, ast.Name) and receiver.func.id == "super"
+
+
 def _is_fresh(node: ast.AST, constructor_names: frozenset[str]) -> TypeIs[ast.expr]:
     if isinstance(node, _FRESH_NODES):
         return True
-    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in constructor_names
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Name):
+        return node.func.id in constructor_names
+    return _is_allocation(node.func)
+
+
+def _class_parameter_names(tree: ast.AST) -> set[str]:
+    """Collect the `cls` parameter of every classmethod and `__new__`; calling it instantiates the class."""
+    names: Mut[set[str]] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) or not node.args.args:
+            continue
+        is_classmethod = any(isinstance(d, ast.Name) and d.id == "classmethod" for d in node.decorator_list)
+        if is_classmethod or node.name == "__new__":
+            names.add(node.args.args[0].arg)
+    return names
 
 
 type _LocationsByFile = dict[str, set[tuple[int, int]]]
@@ -146,7 +172,11 @@ def _construction_exempt_locations(source: str) -> set[tuple[int, int]]:
     assignment whose value is fresh.
     """
     tree = ast.parse(source)
-    constructor_names = _BUILTIN_CONSTRUCTORS | {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    constructor_names = (
+        _BUILTIN_CONSTRUCTORS
+        | {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+        | _class_parameter_names(tree)
+    )
 
     locations: Mut[set[tuple[int, int]]] = set()
     for node in ast.walk(tree):

@@ -90,6 +90,10 @@ ignore = [
 [tool.ty]
 environment.python-version = "3.13"
 
+# The test fixtures are deliberately wrong under stock ty, so only the packages are checked.
+[tool.ty.src]
+include = ["src/mut_check", "src/immutablepy"]
+
 [tool.ty.rules]
 all = "error"
 
