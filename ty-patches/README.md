@@ -15,6 +15,13 @@ Bumping: take the new ty tag, read its ruff SHA, update `BASE`, run
 `apply.sh`, resolve conflicts, run `cargo test -p ty_python_semantic --test
 mdtest` plus `./check.sh`, then regenerate the series with `git format-patch`.
 
+For editing the fork with rust-analyzer from the repo root, `shim.sh <ruff checkout>` generates a
+machine-local, git-ignored `Cargo.toml` that loads only `ty` and its dependencies. Its `Cargo.lock` is a
+copy of the checkout's, so it needs refreshing when that changes. Git hooks in the checkout
+(`post-checkout`, `post-merge`, `post-rewrite`, each running `shim.sh`) can do that after a checkout,
+merge or rebase; they aren't versioned, so install them per machine. Otherwise, or after a
+`Cargo.lock` change made without git (`cargo update`), run it by hand.
+
 | Patch | Kind | Upstream |
 |---|---|---|
 | 0001 attribute writes require a `Mut` owner | immutablepy-specific | not applicable |
