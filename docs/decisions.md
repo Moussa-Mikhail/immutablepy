@@ -101,11 +101,12 @@ cost is avoided entirely.
 
 ## Fields inherit mutability from the owner — no field locks
 
-**Status (decided 2026-10-06, updated 2026-10-06):** field *reads* (inheritance) and the
-`Mut`-field escape hatch are implemented and tested. Not built: attribute *write*
-checks and constructor writes (see "Follow-ups"). The old protocol fixture/test and the
-stale source comments are removed (the `_filter` nested-tree rule that fixture pinned
-has a replacement test).
+**Status (decided 2026-10-06):** field *reads* (inheritance) and the `Mut`-field escape
+hatch are implemented and tested. Attribute *writes* and initializer writes are enforced
+by the `ty` fork (see "Forking `ty`" and "Initializers have an implicit `Mut` self"),
+which superseded the "Follow-ups" below. The old protocol fixture/test and the stale
+source comments are removed (the `_filter` nested-tree rule that fixture pinned has a
+replacement test).
 
 **Decision.** Fields have no mutability of their own. Through a `Mut` owner (including
 `self` in a `Mut[Self]`/`@mut` method) a field is writable/mutable; through a read-only
@@ -164,10 +165,10 @@ stub variants it guards. Findings from getting there:
 - Typos: `__getattr__` makes every name resolve on a `Mut` owner, so `u.nmae` raises no
   `unresolved-attribute` under `immut check`. Accepted -- the user's own checker sees
   the plain transparent `Mut[T] = T` and still reports it.
-- Writes are only partly covered: `ty` checks `o.field = v` against the *declared* type.
-  For a plain-annotated field, neither a plain owner nor a plain value written through
-  a `Mut` owner is reported. For a `Mut`-annotated field the declared type carries the
-  marker, so a plain reference is rejected (see "Escape hatch").
+- Writes were only partly covered at this stage: `ty` checks `o.field = v` against the
+  *declared* type, so a plain owner went unreported. The fork's `mutability-required` rule
+  now rejects it; for a `Mut`-annotated field the declared type carries the marker, so a
+  plain reference is rejected (see "Escape hatch").
 
 **Escape hatch: an outer `Mut` on a field annotation (decided 2026-10-06).** A field
 annotated `Mut[...]` is mutable through *any* owner, even a plain one. This reframes what
@@ -200,18 +201,10 @@ right-hand side of `+=` says nothing about whether the result is fresh).
 *Spelling:* it reuses `Mut`, so on a field it means "always mutable", unlike on a
 parameter, where it means "permission to mutate". Revisit if that reads confusingly.
 
-**Follow-ups (not done).**
-
-- Constructor writes: done for initializers (see "Initializers have an implicit `Mut`
-  self"); `__new__` and classmethod constructors remain open.
-- Attribute writes (`o.field = v`, also augmented): "requires `Mut` on the owner" is
-  unchecked today (see above). Candidate: extend `_reassignment`'s per-scope permission
-  map to `Attribute` targets rooted at a name; `self` is `Mut` when the method has
-  `self: Mut[Self]`/`@mut`, and in constructors. It must exempt fields annotated with an
-  outer `Mut` (always mutable), which needs the field's annotation, not just the owner's
-  name.
-- Subscript writes through a field (`self.memo[key] = 1`) still hit the open `ty`
-  subscript-assignment bug.
+**Follow-ups.** Constructor writes and attribute writes (`o.field = v`, also augmented)
+were open here; both are done in the fork rather than by extending `_reassignment` as first
+proposed (a syntax-only pass can't see an owner's type). Subscript writes through a field
+(`self.memo[key] = 1`) still hit the open `ty` subscript-assignment bug.
 
 ## Open design: field-permission default for `Mutable*` fields, gated by read attenuation
 
@@ -265,7 +258,7 @@ yet, this is a design proposal, not a built/tested behavior.
 
 ### Private `ty` backend
 
-The tool ships its own pinned `ty` binary (MIT-licensed, standalone compiled Rust
+The tool ships its own pinned, patched `ty` binary (MIT-licensed, standalone compiled Rust
 executable — no Python-level install, no namespace collision). Users never interact with
 it directly, and it doesn't conflict with any `ty` the user might have installed
 separately.
@@ -338,8 +331,9 @@ astral-sh/ty#4862). Dynamic owners are never flagged, and the rule is inert unle
 `immutablepy` is importable, so plain `ty` code is unaffected. Past the capability check, a write through `X & MutMarker` is validated as a write through
 plain `X` (patch 0003), so diagnostics name the declared field type, which
 `mut_check._filter` relies on to exempt a fresh value written to a `Mut` field. Initializers get an
-implicit `Mut` receiver (see "Initializers have an implicit `Mut` self"). The patched binary is required: `mut_check._ty` raises if it is
-missing rather than falling back to stock `ty`, which would silently accept these writes.
+implicit `Mut` receiver (see "Initializers have an implicit `Mut` self"). The patched binary is required: `mut_check._ty` builds it with `ty-patches/build.sh` when it
+is missing or older than the patches (`.ty-fork/ty.stamp`), and raises if that fails rather
+than falling back to stock `ty`, which would silently accept these writes.
 Marking a method `Mut[Self]` cascades to its callers and to overrides of non-`Mut` base
 methods, so stdlib classes meant to be subclassed need stubbing (`ast.NodeVisitor`'s
 methods take `self: Mut[Self]` in the vendored typeshed). mypy rejects explicit `self`
@@ -373,10 +367,6 @@ as fresh, like naming the class, so `obj: Mut[Self] = cls()` passes. Before that
 rejected, since the filter only recognized a class named at the call site. A local still
 needs the explicit `Mut[Self]`; an unannotated `obj = cls()` stays read-only. The match is
 by name within the file, like the class-name match, so it is not scope-aware.
-
-**Known loophole.** The signature of `__init__` is unchanged, so `obj.__init__(...)` on a
-read-only reference is accepted. Calling an initializer a second time is already unusual
-and is left alone.
 
 ### Intersection types (internal only)
 
@@ -430,9 +420,9 @@ vendored `list` stub does), `-> Mut[X]` and immutable types keep a `Mut` target 
 inference from bodies" and needs no filter change; `ty` words the error "Augmented
 assignment produces a value of type `X`". Pinned by `mut_check_filter_augmented_*`.
 
-The custom pass still owns: transitivity/reachability and constructor writes — these aren't type-compatibility questions. Its first piece
-now exists (`mut_check._reassignment`): plain-local/parameter reassignment without
-`Mut` — see "Locals require `Mut` for reassignment" below.
+The custom pass owns what isn't a type question: `mut_check._reassignment`, plain-local/parameter
+reassignment without `Mut` — see "Locals require `Mut` for reassignment" below. Attribute and
+constructor writes moved into the `ty` fork.
 
 ## Syntax and ergonomics
 
@@ -568,6 +558,9 @@ Protocol structural mismatch (see "Protocols") can mention `Mut[` three levels d
 inside a `└──` tree explaining an unrelated per-field type mismatch — the filter only
 matches non-nested lines.
 
+`cls(...)` in a classmethod or `__new__`, `super().__new__(...)` and `object.__new__(...)` count
+as constructions too (see "Initializers have an implicit `Mut` self").
+
 This can't distinguish a constructor that returns fresh state from one that returns a
 cached/shared object — same structural-typing tradeoff the rest of this design already
 makes. Not covered: a `Name` referring to a value obtained earlier (even from a
@@ -670,7 +663,7 @@ implements either.
 Self bounds through generic type aliases", fixes astral-sh/ty#4592) and **released in
 `ty` 0.0.85** (2026-10-06; listed in its changelog). Confirmed against the real release,
 not just a from-source build: the minimal repro below passes on 0.0.85 and still fails
-on 0.0.84. This project now pins `ty==0.0.85`. The `Mut[S]` stub workaround stays in
+on 0.0.84. This project pinned `ty==0.0.85` then (it is `0.0.94` now). The `Mut[S]` stub workaround stays in
 place and remains correct -- reverting it back to `Mut[Self]` would be possible but has
 no benefit, so it hasn't been touched.
 

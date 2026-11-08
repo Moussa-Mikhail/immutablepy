@@ -109,15 +109,17 @@ unanalyzed third-party/untyped code.
 
 ## Implementation architecture (summary)
 
-- Tool ships its own pinned, private `ty` binary, invoked via LSP.
+- Tool ships its own private, patched build of `ty` (a patch series in `ty-patches/`, built
+  on first use and rebuilt when the patches change), invoked as a CLI subprocess.
 - The private `ty` instance resolves `Mut[T]` to a real `Intersection[T, MutMarker]`
   type internally. Users' own type checkers see the plain transparent definition
   (`type Mut[T] = T`) — zero config, zero breakage for them.
-- Hybrid enforcement: `ty`'s native `Mut[T] <: T` checking, plus a custom filter
-  (`mut_check._filter`, `mut_check._immutable`) that suppresses `ty`'s
+- Hybrid enforcement: `ty`'s native `Mut[T] <: T` checking; rules `ty` can't express live
+  in the fork (attribute writes require a `Mut` owner, initializers get an implicit `Mut`
+  `self`); a custom filter (`mut_check._filter`, `mut_check._immutable`) suppresses `ty`'s
   false-positive "plain `T` not assignable to `Mut[T]`" diagnostics at construction
-  sites, and a custom pass that owns transitivity/reachability
-  (not type-compatibility concerns `ty` can check).
+  sites; and a custom AST pass (`mut_check._reassignment`) owns local/parameter
+  reassignment.
 - Stdlib/third-party support: only genuinely mutable stdlib types (`list`, `dict`,
   `set`, `bytearray`, ...) need stubbing, via a vendored `stubs/typeshed` fork pointed
   to by `ty.toml`'s `typeshed` setting (replaces `ty`'s embedded default entirely, not
@@ -149,7 +151,6 @@ CLI-only today: `immut check --untyped=<mode>`. No config-file support yet
 
 ## Open
 
-- Full backend integration: architecture decided and validated, not yet built.
 - Stdlib stubs: scope and initial coverage not yet determined.
 - Untyped-code handling config file: `pyproject.toml`/`ty.toml`-style support for the
   `untyped` mode, on top of today's CLI-only flag.
