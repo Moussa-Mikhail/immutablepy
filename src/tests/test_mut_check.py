@@ -70,9 +70,8 @@ def test_predeclared_for_loop_with_immutable_type_is_clean() -> None:
     """Pre-declaring `Mut[int]` is only justified here because the loop body
     reassigns `i` (`i += 1`) -- see test_for_loop_reading_only_needs_no_mut for
     the case where it isn't needed. `check()` must come back clean: the
-    target-binding diagnostic is exempt per `filter_construction_exemption`,
-    and the augmented-assignment one is exempt per `filter_immutable_type_exemption`
-    (int is immutable).
+    fork accepts the pre-declared target's per-iteration binding, and the
+    augmented assignment because `int` is immutable.
     """
     diagnostics = check(PREDECLARED_FOR_LOOP)
 

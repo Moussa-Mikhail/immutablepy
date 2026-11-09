@@ -1,0 +1,317 @@
+From cdcc9b4fb4a49734570a0041fcaacd952d3d8c7d Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Sun, 8 Nov 2026 16:52:51 -0600
+Subject: [PATCH 4/4] Accept immutable values and for/with targets at Mut
+ positions (immutablepy)
+
+A value of an immutable type (int, str, tuple, Sequence, ...) satisfies the
+`MutMarker` element of an intersection target, so `Mut[T]` accepts it from any
+source. A `for` or `with` target pre-declared `Mut[T]` accepts any value, since
+each binding is a fresh event and the declaration already fixes the type.
+Unpacking is unchanged. Replaces the post-hoc `mut_check._immutable` filter and
+the for/with part of `mut_check._filter`.
+---
+ .../resources/mdtest/mutability_values.md     | 130 ++++++++++++++++++
+ .../src/types/infer/builder.rs                |  11 +-
+ .../src/types/mutability.rs                   |  85 ++++++++++++
+ .../ty_python_semantic/src/types/relation.rs  |   8 ++
+ 4 files changed, 233 insertions(+), 1 deletion(-)
+ create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability_values.md
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_values.md b/crates/ty_python_semantic/resources/mdtest/mutability_values.md
+new file mode 100644
+index 0000000000..fd66790f27
+--- /dev/null
++++ b/crates/ty_python_semantic/resources/mdtest/mutability_values.md
+@@ -0,0 +1,130 @@
++# Values satisfying `Mut` positions
++
++```toml
++[environment]
++python-version = "3.13"
++```
++
++## Values of an immutable type
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++`Mut[T]` grants nothing over `T` when `T` has no mutating operation, so a value of such a type
++satisfies a `Mut[T]` position wherever it came from: an assignment, an argument or a return value.
++
++```py
++from collections.abc import Mapping, Sequence
++
++from immutablepy import Mut
++
++def takes_int(x: Mut[int]) -> None: ...
++def takes_pair(x: Mut[tuple[list[int], int]]) -> None: ...
++def returns_str(s: str) -> Mut[str]:
++    return s
++
++def _(n: int, pair: tuple[list[int], int], seq: Sequence[int], mapping: Mapping[str, int]):
++    a: Mut[int] = n
++    b: Mut[Sequence[int]] = seq
++    c: Mut[Mapping[str, int]] = mapping
++    takes_int(n)
++    takes_pair(pair)
++```
++
++## Values of a mutable type
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A mutable type has no such exemption, and neither do the `Mutable*` abstract classes.
++
++```py
++from collections.abc import MutableSequence
++
++from immutablepy import Mut
++
++def _(xs: list[int], ys: MutableSequence[int]):
++    a: Mut[list[int]] = xs  # error: [invalid-assignment]
++    b: Mut[MutableSequence[int]] = ys  # error: [invalid-assignment]
++```
++
++## A `for` or `with` target pre-declared `Mut`
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Each iteration's or context's binding is a fresh event, and the declaration already fixes the
++target's type, so the statement does not need to prove the value carries `Mut`.
++
++```py
++import io
++
++from immutablepy import Mut
++
++class User:
++    name: str = ""
++
++def _(users: list[User]):
++    i: Mut[int]
++    for i in range(3):
++        pass
++
++    user: Mut[User]
++    for user in users:
++        pass
++
++    f: Mut[io.StringIO]
++    with io.StringIO() as f:
++        pass
++```
++
++## Unpacking into pre-declared targets
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Unpacking is not exempt for a `for` or `with` target's sake: a mutable value is still rejected, and
++an immutable one is accepted.
++
++```py
++from immutablepy import Mut
++
++def pair() -> tuple[list[int], list[int]]:
++    return [], []
++
++a: Mut[list[int]]
++b: list[int]
++a, b = pair()  # error: [invalid-assignment]
++
++c: Mut[int]
++d: int
++c, d = (1, 2)
++```
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index 3fb1e5fa49..a07e15d54c 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -109,6 +109,7 @@ use crate::types::infer::{
+ };
+ use crate::types::match_pattern::{ClassPatternPositionalResult, class_pattern_positional_result};
+ use crate::types::member::inherited_class_body_declaration;
++use crate::types::mutability;
+ use crate::types::narrow::NarrowingEvaluatorExtension;
+ use crate::types::narrow::pattern_success_types;
+ use crate::types::newtype::NewType;
+@@ -1987,7 +1988,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         let db = self.db();
+         let env = self.program_environment();
+ 
+-        if !value_ty.is_assignable_to(db, env, target_ty) {
++        // A `for`/`with` target pre-declared `Mut[T]` accepts any value; see
++        // `binds_whole_loop_or_with_target`.
++        let checked_target_ty = if mutability::binds_whole_loop_or_with_target(db, definition) {
++            mutability::without_mut_marker(db, env, target_ty)
++        } else {
++            target_ty
++        };
++
++        if !value_ty.is_assignable_to(db, env, checked_target_ty) {
+             report_invalid_assignment(
+                 &self.context,
+                 target_node,
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index f798bfb52e..33c52fc636 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -6,6 +6,7 @@
+ 
+ use ty_module_resolver::{ModuleName, file_to_module, resolve_module_confident};
+ use ty_python_core::ProgramFile;
++use ty_python_core::definition::{Definition, DefinitionKind, TargetKind};
+ 
+ use crate::place::{DefinedPlace, Place, imported_symbol};
+ use crate::types::{ClassType, IntersectionBuilder, MemberLookupPolicy, Type};
+@@ -26,6 +27,90 @@ fn is_mut_marker_class(db: &dyn Db, class: ClassType<'_>) -> bool {
+         .is_some_and(|module| module.name(db).as_str() == MUT_MARKER_MODULE)
+ }
+ 
++/// Classes whose instances have no mutating operation, as `(module, class)`.
++///
++/// For these `Mut[T]` and `T` permit exactly the same operations, so a value of such a type
++/// satisfies a `Mut[T]` position wherever it came from. The `Mutable*` abstract classes are
++/// deliberately absent. This is a hand-maintained list, not derived from the classes' members.
++const IMMUTABLE_CLASSES: [(&str, &str); 20] = [
++    ("builtins", "int"),
++    ("builtins", "str"),
++    ("builtins", "bytes"),
++    ("builtins", "float"),
++    ("builtins", "bool"),
++    ("builtins", "complex"),
++    ("builtins", "frozenset"),
++    ("builtins", "tuple"),
++    ("typing", "Sequence"),
++    ("typing", "Mapping"),
++    ("typing", "Collection"),
++    ("typing", "Iterable"),
++    ("typing", "Iterator"),
++    ("typing", "Container"),
++    ("typing", "Sized"),
++    ("typing", "Hashable"),
++    ("typing", "Reversible"),
++    ("typing", "KeysView"),
++    ("typing", "ValuesView"),
++    ("typing", "ItemsView"),
++];
++
++fn class_module_name<'db>(db: &'db dyn Db, class: ClassType<'db>) -> Option<String> {
++    file_to_module(
++        db,
++        class.class_literal(db).program_file(db).resolver_file(db),
++    )
++    .map(|module| module.name(db).to_string())
++}
++
++/// Whether a value of type `ty` offers no mutating operation (see [`IMMUTABLE_CLASSES`]).
++///
++/// Literal types always qualify: they only hold `int`, `str`, `bytes`, `bool` or an enum member.
++pub(super) fn is_immutable_value_type<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    ty: Type<'db>,
++) -> bool {
++    if matches!(ty, Type::LiteralValue(_)) {
++        return true;
++    }
++    let Some(class) = ty.nominal_class(db, env) else {
++        return false;
++    };
++    let name = class.name(db);
++    IMMUTABLE_CLASSES
++        .iter()
++        .filter(|(_, class_name)| *class_name == name.as_str())
++        .any(|(module, _)| class_module_name(db, class).as_deref() == Some(*module))
++}
++
++/// Whether `ty` is an instance of `immutablepy.MutMarker`.
++pub(super) fn is_mut_marker_instance<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    ty: Type<'db>,
++) -> bool {
++    ty.nominal_class(db, env)
++        .is_some_and(|class| is_mut_marker_class(db, class))
++}
++
++/// Whether `definition` binds the whole target of a `for` loop or `with` item (`for x in xs`,
++/// `with cm() as x`), as opposed to unpacking it.
++///
++/// Each iteration's or context's binding is a fresh event, not a reassignment, so a target
++/// pre-declared `Mut[T]` accepts any value: the loop or `with` statement cannot say whether the
++/// value carries `Mut`, and the declaration already fixes the target's type for the rest of the
++/// scope.
++pub(super) fn binds_whole_loop_or_with_target(db: &dyn Db, definition: Definition<'_>) -> bool {
++    match definition.kind(db) {
++        DefinitionKind::For(for_stmt) => matches!(for_stmt.target_kind(), TargetKind::Single),
++        DefinitionKind::WithItem(with_item) => {
++            matches!(with_item.target_kind(), TargetKind::Single)
++        }
++        _ => false,
++    }
++}
++
+ /// Whether `ty` is guaranteed to carry `MutMarker` (every union member must).
+ pub(super) fn carries_mut_marker<'db>(
+     db: &'db dyn Db,
+diff --git a/crates/ty_python_semantic/src/types/relation.rs b/crates/ty_python_semantic/src/types/relation.rs
+index 40eeda9d16..1132ea7845 100644
+--- a/crates/ty_python_semantic/src/types/relation.rs
++++ b/crates/ty_python_semantic/src/types/relation.rs
+@@ -13,6 +13,7 @@ use crate::types::constraints::{
+ use crate::types::cyclic::{HasIdentity, PairVisitor, TypeIdentity};
+ use crate::types::enums::is_single_member_enum;
+ use crate::types::function::FunctionDecorators;
++use crate::types::mutability;
+ use crate::types::relation_error::ErrorRelation;
+ use crate::types::set_theoretic::RecursivelyDefined;
+ use crate::types::signatures::{ParametersKind, SignatureRelationVisitor};
+@@ -1616,6 +1617,13 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
+             .positive(db)
+             .iter()
+             .when_all(db, self.constraints, |&positive| {
++                // A value of an immutable type satisfies `MutMarker`: `Mut[T]` grants it nothing.
++                if self.relation.is_assignability()
++                    && mutability::is_mut_marker_instance(db, self.env, positive)
++                    && mutability::is_immutable_value_type(db, self.env, source)
++                {
++                    return ConstraintSet::from_bool(self.constraints, true);
++                }
+                 let constraint_set = self.check_type_pair(db, source, positive);
+                 if let Some(context) = self.report_context()
+                     && constraint_set.is_never_satisfied(db, self.env, self.inferable)
+-- 
+2.56.0
+

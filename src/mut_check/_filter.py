@@ -58,17 +58,6 @@ cases:
   fixed as plain `Counter` by its own declaration (e.g. a function
   parameter), the same reason a `Name` reference is never exempt.
 
-`for`/`with` target bindings (`for x in ...:`, `with ... as x:`) get the
-same treatment for a different reason: per CLAUDE.md's "Pre-declaration for
-loops, unpacking, and `with`", each iteration's/context's implicit binding
-is itself a fresh event, not a reassignment needing permission, regardless
-of the target's type -- this is sound because it changes nothing real: once
-`x` is declared `Mut[T]`, `ty` already treats it as `Mut[T]` for the rest of
-the scope regardless of whether this specific diagnostic is shown (confirmed
-via `reveal_type`). Real enforcement of "does the iterable's element
-actually carry `Mut`" is a different, not-yet-built question for the custom
-pass, not something this diagnostic ever answered.
-
 An *attribute* target (`self.memo = {}`, `self.memo: Mut[...] = {}`) is exempt
 when the assigned value is fresh, for a positional reason: for a `Name` target
 `ty` points at the value, so the fresh-expression rule above already matches,
@@ -124,7 +113,7 @@ _FRESH_NODES = (
 
 # Built-in mutable-container constructors -- language-level fresh-allocation
 # guarantee, same as a locally-defined class. Immutable ones aren't needed
-# here: `_immutable` already exempts them by type name regardless of origin.
+# here: the fork already accepts a value of an immutable type at any `Mut` position.
 _BUILTIN_CONSTRUCTORS = frozenset({"list", "dict", "set", "bytearray"})
 
 
@@ -168,8 +157,8 @@ def _construction_exempt_locations(source: str) -> set[tuple[int, int]]:
     Return `(line, col)` (1-indexed) of every construction-exempt position.
 
     Freshly created expressions (anywhere -- assignment, `return`, call
-    argument, ...), `for`/`with` target names, and the attribute target of an
-    assignment whose value is fresh.
+    argument, ...), and the attribute target of an assignment whose value is
+    fresh.
     """
     tree = ast.parse(source)
     constructor_names = (
@@ -182,12 +171,6 @@ def _construction_exempt_locations(source: str) -> set[tuple[int, int]]:
     for node in ast.walk(tree):
         if _is_fresh(node, constructor_names):
             locations.add((node.lineno, node.col_offset + 1))
-        elif isinstance(node, ast.For | ast.AsyncFor) and isinstance(node.target, ast.Name):
-            locations.add((node.target.lineno, node.target.col_offset + 1))
-        elif isinstance(node, ast.With):
-            for item in node.items:
-                if isinstance(item.optional_vars, ast.Name):
-                    locations.add((item.optional_vars.lineno, item.optional_vars.col_offset + 1))
         elif (
             isinstance(node, ast.Assign | ast.AnnAssign)
             and node.value is not None

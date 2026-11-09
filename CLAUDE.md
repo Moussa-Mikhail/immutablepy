@@ -42,8 +42,8 @@ Any value of an immutable type — `int`, `str`, `bytes`, `float`, `bool`, `comp
 `Hashable`, `Reversible`, the `*View` types, ...) — satisfies a `Mut[T]` position
 unconditionally, regardless of origin. `MutableSequence`/`MutableMapping`/`MutableSet`
 stay excluded, same as `list`/`dict`/`set`. Hand-maintained allowlist, not derived from
-structure. This does not change the local-reassignment rule above — only the "does a
-value satisfy a `Mut` position" direction.
+structure; enforced in the patched `ty`. This does not change the local-reassignment rule
+above — only the "does a value satisfy a `Mut` position" direction.
 
 ### Constructors and literals satisfy `Mut` positions
 A value with no prior type commitment — a literal, comprehension/generator expression,
@@ -116,9 +116,9 @@ unanalyzed third-party/untyped code.
   (`type Mut[T] = T`) — zero config, zero breakage for them.
 - Hybrid enforcement: `ty`'s native `Mut[T] <: T` checking; rules `ty` can't express live
   in the fork (attribute writes require a `Mut` owner, initializers get an implicit `Mut`
-  `self`); a custom filter (`mut_check._filter`, `mut_check._immutable`) suppresses `ty`'s
+  `self`); a custom filter (`mut_check._filter`) suppresses `ty`'s
   false-positive "plain `T` not assignable to `Mut[T]`" diagnostics at construction
-  sites; and a custom AST pass (`mut_check._reassignment`) owns local/parameter
+  sites (immutable values and pre-declared `for`/`with` targets are handled in the fork); and a custom AST pass (`mut_check._reassignment`) owns local/parameter
   reassignment.
 - Stdlib/third-party support: only genuinely mutable stdlib types (`list`, `dict`,
   `set`, `bytearray`, ...) need stubbing, via a vendored `stubs/typeshed` fork pointed

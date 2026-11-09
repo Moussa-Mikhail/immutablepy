@@ -403,15 +403,15 @@ directly via raw LSP `publishDiagnostics` payloads, not just CLI rendering (`ty 
 --output-format concise` independently corroborates the same absence) — and augmented
 assignment (`total += i`) turns out to have the same gap, confirmed the same way.
 
-Two filters now cover this, by different means. `mut_check._filter.filter_construction_exemption`
-treats every `for`/`with` target-binding location as exempt unconditionally (any type,
-via AST inspection matching the diagnostic's exact `(line, col)`) — sound because once a
-target is declared `Mut[T]`, `ty` already treats it as `Mut[T]` for the rest of the
-scope regardless of whether this one diagnostic is shown (confirmed via `reveal_type`),
-so suppressing it loosens nothing real. `mut_check._immutable.filter_immutable_type_exemption`
-separately falls back to the primary message shape (`Object of type \`X\` is not
-assignable to \`Mut[`) when the info line is missing, covering augmented assignment
-(`total += i`) for immutable `X`.
+The first two of these are handled in the fork rather than by a filter (patch 0004). A `for` or
+`with` target pre-declared `Mut[T]` accepts any value: each iteration's or context's binding is
+a fresh event, and the declaration already fixes the target's type for the rest of the scope
+(confirmed via `reveal_type`), so skipping the check loosens nothing real. Unpacking is not
+exempt, so `a, b = get_values()` into a `Mut[list[int]]` target is still rejected. A value of
+an immutable type is accepted at any `Mut` position by the intersection-assignability check
+itself, so augmented assignment (`total += i`) on an immutable `X` needs no filter either.
+The old filters read the type or position out of `ty`'s rendered diagnostic; they were
+`mut_check._immutable` (removed) and the `for`/`with` part of `mut_check._filter`.
 
 Augmented assignment on a *mutable* `X` rebinds the target to whatever `__iadd__` returns,
 so the declared return type decides, like any function result: `-> Self` (what the
@@ -546,8 +546,8 @@ already rejects elsewhere (see "Methods and per-field mutability"), just not cau
 here until the fixture built on that premise was checked against it. So a bare-name
 call only counts if the name is a locally-`class`-defined name or a built-in mutable-
 container constructor (`list`, `dict`, `set`, `bytearray`) — immutable built-in
-constructors aren't needed here since `_immutable` already exempts those by type name
-regardless of origin. **Except** method calls (`obj.method(...)`): the call's own AST
+constructors aren't needed here since the fork already accepts a value of an immutable type
+at any `Mut` position, regardless of origin. **Except** method calls (`obj.method(...)`): the call's own AST
 position coincides with the *receiver* `obj`'s, not with anything the call returns, so
 treating every call as fresh wrongly exempted `c.increment()` on a plain receiver `c`
 — not because `c` is "aliased," but because `c`'s type was already fixed as plain
@@ -850,7 +850,7 @@ backend no matter how the stub is written, for a receiver that should legitimate
 permit it. Blocks the natural syntax for indexed mutation entirely; the only
 working spelling is the explicit dunder call, which isn't viable as real guidance.
 
-**A `mut_check`-layer suppression (like `_filter`/`_immutable`'s) was tried and
+**A `mut_check`-layer suppression (like `_filter`'s) was tried and
 reverted -- confirmed unsound, not just incomplete.** The idea: key off `ty`'s own
 confirming info line, "The full type of the subscripted object is `Mut[...]`"
 (present, confirmed, only when the receiver's declared type actually includes

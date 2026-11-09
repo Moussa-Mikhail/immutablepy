@@ -26,7 +26,6 @@ from immutablepy import Mut
 from mut_check import _ty
 from mut_check._diagnostics import Diagnostic
 from mut_check._filter import filter_construction_exemption
-from mut_check._immutable import filter_immutable_type_exemption
 from mut_check._reassignment import UntypedMode, find_unpermitted_reassignments
 
 __all__ = ["Diagnostic", "UntypedMode", "check"]
@@ -60,9 +59,5 @@ def get_custom_diagnostics(paths: tuple[str | Path, ...], untyped: UntypedMode =
 
 
 def get_ty_diagnostics(paths: tuple[str | Path, ...]) -> list[Diagnostic]:
-    filters = (filter_construction_exemption, filter_immutable_type_exemption)
     ty_diagnostics: Mut[list[Diagnostic]] = _ty.run(*paths)
-
-    for f in filters:
-        ty_diagnostics = f(ty_diagnostics)
-    return ty_diagnostics
+    return filter_construction_exemption(ty_diagnostics)
