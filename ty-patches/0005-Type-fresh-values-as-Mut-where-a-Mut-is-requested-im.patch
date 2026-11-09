@@ -1,0 +1,494 @@
+From 7eae70ed9907b540a1912ae33cbe645250d112e4 Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Sun, 8 Nov 2026 18:32:06 -0600
+Subject: [PATCH 5/5] Type fresh values as `Mut` where a `Mut` is requested
+ (immutablepy)
+
+A collection display, comprehension, generator or class instantiation
+(`Foo()`, `cls()`, `object.__new__(cls)`) creates a new object, so it has no earlier
+type commitment. Where its type context carries `MutMarker`, it is inferred as
+`T & MutMarker`, which makes assignments, arguments, returns and attribute writes
+accept it without a special case. Displays infer their elements from the context
+with the marker removed, so `Mut[list[Mut[User]]] = [existing]` is still rejected.
+Replaces the position-based exemption in `mut_check._filter`.
+---
+ .../resources/mdtest/mutability_fresh.md      | 257 ++++++++++++++++++
+ .../src/types/infer/builder.rs                |  90 +++++-
+ .../src/types/mutability.rs                   |  61 ++++-
+ 3 files changed, 400 insertions(+), 8 deletions(-)
+ create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability_fresh.md
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_fresh.md b/crates/ty_python_semantic/resources/mdtest/mutability_fresh.md
+new file mode 100644
+index 0000000000..1da9b297da
+--- /dev/null
++++ b/crates/ty_python_semantic/resources/mdtest/mutability_fresh.md
+@@ -0,0 +1,257 @@
++# Fresh values at `Mut` positions
++
++```toml
++[environment]
++python-version = "3.13"
++```
++
++## Displays and comprehensions
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A value created at the point of use has no earlier type commitment, so it satisfies a `Mut[T]`
++position: an assignment, a return value or an argument.
++
++```py
++from immutablepy import Mut
++
++def takes(xs: Mut[list[int]]) -> None: ...
++def returns() -> Mut[dict[str, int]]:
++    return {}
++
++a: Mut[list[int]] = [1, 2]
++b: Mut[set[int]] = {x for x in range(3)}
++c: Mut[dict[str, int]] = {"a": 1}
++d: Mut[list[int]] = [x for x in range(3)]
++takes([])
++```
++
++## Class instantiation
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Instantiating a class allocates a new object, whichever module the class comes from and whether
++or not it is generic.
++
++```py
++import io
++
++from immutablepy import Mut
++
++class Box[T]:
++    def __init__(self, item: T) -> None:
++        self.item = item
++
++def takes(box: Mut[Box[int]]) -> None: ...
++
++a: Mut[Box[int]] = Box(1)
++b: Mut[io.StringIO] = io.StringIO()
++c: Mut[list[int]] = list()
++takes(Box(1))
++```
++
++## Calls that are not instantiations
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A function or method call has whatever type its signature declares, whatever its body builds.
++
++```py
++from immutablepy import Mut
++
++class Counter:
++    def copy(self) -> "Counter":
++        return Counter()
++
++def make() -> list[int]:
++    return [1]
++
++def _(counter: Counter):
++    a: Mut[list[int]] = make()  # error: [invalid-assignment]
++    b: Mut[Counter] = counter.copy()  # error: [invalid-assignment]
++```
++
++## Names stay committed
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A name already has the type its declaration gave it, however its value was built.
++
++```py
++from immutablepy import Mut
++
++def _(xs: list[int]):
++    a: Mut[list[int]] = xs  # error: [invalid-assignment]
++    ys = [1]
++    b: Mut[list[int]] = ys  # error: [invalid-assignment]
++```
++
++## Elements of a collection
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++The element position of `list[Mut[User]]` requests `Mut`, so a new `User` fits and an existing one
++does not.
++
++```py
++from immutablepy import Mut
++
++class User: ...
++
++def _(existing: User):
++    ok: Mut[list[Mut[User]]] = [User()]
++    bad: Mut[list[Mut[User]]] = [existing]  # error: [invalid-assignment]
++```
++
++## Fields declared `Mut`
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A new value initializes a field declared `Mut`, and an existing reference may not be stored in one.
++
++```py
++from immutablepy import Mut
++
++class Cache:
++    memo: Mut[dict[str, int]]
++
++    def __init__(self, shared: dict[str, int]) -> None:
++        self.memo = {}
++        self.memo = shared  # error: [invalid-assignment]
++```
++
++## Constructors that allocate
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++In a classmethod or `__new__`, `cls()`, `super().__new__(cls)` and `object.__new__(cls)` allocate.
++
++```py
++from typing import Self
++
++from immutablepy import Mut
++
++class A:
++    @classmethod
++    def build(cls) -> Self:
++        obj: Mut[Self] = cls()
++        return obj
++
++class B:
++    def __new__(cls) -> Self:
++        obj: Mut[Self] = super().__new__(cls)
++        return obj
++
++class C:
++    def __new__(cls) -> Self:
++        obj: Mut[Self] = object.__new__(cls)
++        return obj
++```
++
++## A name is a class by its type
++
++Freshness follows the callee's type, not its spelling. A parameter named `cls` that is not a class
++does not allocate.
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class A: ...
++
++def make() -> A:
++    return A()
++
++def f(cls: type[A]):
++    ok: Mut[A] = cls()
++
++def g():
++    cls = make
++    bad: Mut[A] = cls()  # error: [invalid-assignment]
++```
++
++## A value outside a `Mut` context is unchanged
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Without a `Mut` position the value is typed as before.
++
++```py
++from typing import reveal_type
++
++x = [1]
++reveal_type(x)  # revealed: list[int]
++```
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index a07e15d54c..84a0693726 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -6825,6 +6825,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         tcx: TypeContext<'db>,
+     ) -> Type<'db> {
+         let db = self.db();
++        let env = self.program_environment();
++        let requests_mut = tcx
++            .annotation
++            .is_some_and(|annotation| mutability::context_requests_mut(db, env, annotation));
++        // A collection display infers its elements from the context, which a `MutMarker` hides.
++        let display_tcx = match tcx.annotation {
++            Some(annotation) if requests_mut && is_collection_display(expression) => tcx
++                .with_annotation(Some(mutability::context_without_mut_marker(
++                    db, env, annotation,
++                ))),
++            _ => tcx,
++        };
+         let ty = match expression {
+             ast::Expr::NoneLiteral(ast::ExprNoneLiteral {
+                 range: _,
+@@ -6840,17 +6852,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+             ast::Expr::TString(tstring) => self.infer_tstring_expression(tstring),
+             ast::Expr::EllipsisLiteral(literal) => self.infer_ellipsis_literal_expression(literal),
+             ast::Expr::Tuple(tuple) => self.infer_tuple_expression(tuple, tcx),
+-            ast::Expr::List(list) => self.infer_list_expression(list, tcx),
+-            ast::Expr::Set(set) => self.infer_set_expression(set, tcx),
+-            ast::Expr::Dict(dict) => self.infer_dict_expression(dict, tcx),
+-            ast::Expr::Generator(generator) => self.infer_generator_expression(generator, tcx),
++            ast::Expr::List(list) => self.infer_list_expression(list, display_tcx),
++            ast::Expr::Set(set) => self.infer_set_expression(set, display_tcx),
++            ast::Expr::Dict(dict) => self.infer_dict_expression(dict, display_tcx),
++            ast::Expr::Generator(generator) => {
++                self.infer_generator_expression(generator, display_tcx)
++            }
+             ast::Expr::ListComp(listcomp) => {
+-                self.infer_list_comprehension_expression(listcomp, tcx)
++                self.infer_list_comprehension_expression(listcomp, display_tcx)
+             }
+             ast::Expr::DictComp(dictcomp) => {
+-                self.infer_dict_comprehension_expression(dictcomp, tcx)
++                self.infer_dict_comprehension_expression(dictcomp, display_tcx)
++            }
++            ast::Expr::SetComp(setcomp) => {
++                self.infer_set_comprehension_expression(setcomp, display_tcx)
+             }
+-            ast::Expr::SetComp(setcomp) => self.infer_set_comprehension_expression(setcomp, tcx),
+             ast::Expr::Name(name) => {
+                 let ty = self.infer_name_expression(name);
+                 tcx.annotation.map_or(ty, |target| {
+@@ -6930,9 +6946,55 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+                 .insert(tcx);
+         }
+ 
++        if let Some(annotation) = tcx.annotation
++            && tcx.is_declared()
++            && mutability::context_requests_mut(db, env, annotation)
++            && self.is_fresh_value(expression)
++        {
++            ty = mutability::fresh_value_type(db, env, ty);
++        }
++
+         ty
+     }
+ 
++    /// Whether `expression` creates a new object at this point: a collection display, a
++    /// comprehension or generator, or the instantiation of a class (`Foo()`, `cls()`,
++    /// `Box[int]()`, `object.__new__(cls)`). A function or method call returns whatever its
++    /// signature declares, so it is not fresh.
++    ///
++    /// A fresh value has no earlier type commitment, so where `Mut` is requested it is typed as
++    /// carrying `MutMarker`, as a literal takes whatever numeric type its context asks for.
++    fn is_fresh_value(&self, expression: &ast::Expr) -> bool {
++        let db = self.db();
++        match expression {
++            ast::Expr::List(_)
++            | ast::Expr::Set(_)
++            | ast::Expr::Dict(_)
++            | ast::Expr::ListComp(_)
++            | ast::Expr::SetComp(_)
++            | ast::Expr::DictComp(_)
++            | ast::Expr::Generator(_) => true,
++            ast::Expr::Call(call) => match self.try_expression_type(&call.func) {
++                Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)) => true,
++                // `super().__new__(cls)` and `object.__new__(cls)` allocate the instance.
++                _ => {
++                    let ast::Expr::Attribute(attribute) = &*call.func else {
++                        return false;
++                    };
++                    attribute.attr.as_str() == "__new__"
++                        && match self.try_expression_type(&attribute.value) {
++                            Some(Type::BoundSuper(_)) => true,
++                            Some(Type::ClassLiteral(class)) => {
++                                class.is_known(db, KnownClass::Object)
++                            }
++                            _ => false,
++                        }
++                }
++            },
++            _ => false,
++        }
++    }
++
+     fn specialize_generic_class_from_callable_context(
+         &self,
+         class: ClassLiteral<'db>,
+@@ -13059,6 +13121,20 @@ enum MatchingArgumentTypeContext<'db> {
+     Many(Vec<Option<ArgumentTypeContext<'db>>>),
+ }
+ 
++/// A collection display or comprehension, which infers its element types from its context.
++fn is_collection_display(expression: &ast::Expr) -> bool {
++    matches!(
++        expression,
++        ast::Expr::List(_)
++            | ast::Expr::Set(_)
++            | ast::Expr::Dict(_)
++            | ast::Expr::ListComp(_)
++            | ast::Expr::SetComp(_)
++            | ast::Expr::DictComp(_)
++            | ast::Expr::Generator(_)
++    )
++}
++
+ fn is_collection_literal(expression: &ast::Expr) -> bool {
+     matches!(
+         expression,
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index 33c52fc636..b7442e59f9 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -9,7 +9,7 @@ use ty_python_core::ProgramFile;
+ use ty_python_core::definition::{Definition, DefinitionKind, TargetKind};
+ 
+ use crate::place::{DefinedPlace, Place, imported_symbol};
+-use crate::types::{ClassType, IntersectionBuilder, MemberLookupPolicy, Type};
++use crate::types::{ClassType, IntersectionBuilder, MemberLookupPolicy, Type, UnionType};
+ use crate::{Db, ProgramEnvironment};
+ 
+ /// Methods whose receiver is the object under construction.
+@@ -111,6 +111,65 @@ pub(super) fn binds_whole_loop_or_with_target(db: &dyn Db, definition: Definitio
+     }
+ }
+ 
++/// Whether a type context asks for a `Mut` value: some member of the annotation carries
++/// `MutMarker`. A union such as `Mut[X] | None` asks for one, since the value may take the
++/// `Mut[X]` arm.
++pub(super) fn context_requests_mut<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    annotation: Type<'db>,
++) -> bool {
++    match annotation.resolve_type_alias(db) {
++        Type::Union(union) => union
++            .elements(db)
++            .iter()
++            .any(|member| context_requests_mut(db, env, *member)),
++        other => carries_mut_marker(db, env, other),
++    }
++}
++
++/// A type context without the `MutMarker` of its members.
++///
++/// The marker only says that `Mut` is requested. A collection display infers its element types
++/// from the context, which it can only do from `list[X]`, not from `list[X] & MutMarker`.
++pub(super) fn context_without_mut_marker<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    annotation: Type<'db>,
++) -> Type<'db> {
++    match annotation.resolve_type_alias(db) {
++        Type::Union(union) => UnionType::from_elements(
++            db,
++            env,
++            union
++                .elements(db)
++                .iter()
++                .map(|member| context_without_mut_marker(db, env, *member)),
++        ),
++        other => without_mut_marker(db, env, other),
++    }
++}
++
++/// `fresh` intersected with `MutMarker`, for a freshly created value placed where `Mut` is
++/// requested (see `context_requests_mut`). Dynamic types are returned unchanged, since an
++/// `Unknown & MutMarker` would accept anything.
++pub(super) fn fresh_value_type<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    fresh: Type<'db>,
++) -> Type<'db> {
++    if fresh.is_dynamic() || carries_mut_marker(db, env, fresh) {
++        return fresh;
++    }
++    let Some(marker) = mut_marker_instance(db, env) else {
++        return fresh;
++    };
++    IntersectionBuilder::new(db, env)
++        .add_positive(fresh)
++        .add_positive(marker)
++        .build()
++}
++
+ /// Whether `ty` is guaranteed to carry `MutMarker` (every union member must).
+ pub(super) fn carries_mut_marker<'db>(
+     db: &'db dyn Db,
+-- 
+2.56.0
+

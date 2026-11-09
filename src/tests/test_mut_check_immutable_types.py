@@ -8,7 +8,7 @@ be mutated through. This supersedes the general rejection for immutable
 types specifically; contrast with test_mut_check.py's
 test_plain_t_is_rejected_for_mut_position, which uses `list[int]`
 (genuinely mutable) and must remain rejected. It's also a separate
-exemption from the construction/literal one in test_mut_check_filter.py --
+exemption from the fresh-value one in test_mut_check_mut_positions.py --
 driven by the *type* being immutable, not by the value being freshly
 constructed.
 

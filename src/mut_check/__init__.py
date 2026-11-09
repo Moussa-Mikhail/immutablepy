@@ -8,24 +8,22 @@ see. `ty` is an implementation detail of `mut_check._ty`; callers of `check`
 shouldn't need to know it's `ty` underneath.
 
 `check` returns structured `Diagnostic`s -- `severity`/`code`/`file`/`line`/
-`col` for deciding what to keep (the filter) or how to fail (the CLI's exit
+`col` for deciding how to fail (the CLI's exit
 code), plus `text`: `ty`'s own diagnostic block verbatim, so `immut check`'s
 output looks exactly like `ty check`'s. A future LSP server (per CLAUDE.md's
 "Private ty backend") would drive `ty server` directly instead -- a separate
 code path, since LSP `publishDiagnostics` needs `ty`'s clean structured
 message, not this CLI-oriented rendered text.
 
-Diagnostics come from two sources now: `ty` itself (filtered, as above), and
+Diagnostics come from two sources: the patched `ty` itself, and
 `mut_check._reassignment` -- the first piece of the not-yet-built custom
 pass (per CLAUDE.md's "Open" items), which `ty` has no equivalent of at all.
 """
 
 from pathlib import Path
 
-from immutablepy import Mut
 from mut_check import _ty
 from mut_check._diagnostics import Diagnostic
-from mut_check._filter import filter_construction_exemption
 from mut_check._reassignment import UntypedMode, find_unpermitted_reassignments
 
 __all__ = ["Diagnostic", "UntypedMode", "check"]
@@ -59,5 +57,4 @@ def get_custom_diagnostics(paths: tuple[str | Path, ...], untyped: UntypedMode =
 
 
 def get_ty_diagnostics(paths: tuple[str | Path, ...]) -> list[Diagnostic]:
-    ty_diagnostics: Mut[list[Diagnostic]] = _ty.run(*paths)
-    return filter_construction_exemption(ty_diagnostics)
+    return _ty.run(*paths)

@@ -3,10 +3,10 @@
 Unlike the compatibility tests, these go through `mut_check.check` -- the
 app's own entry point -- rather than the plain public alias real checkers
 see. If any of these stopped holding, `Mut[T] <: T` enforcement would be
-silently doing nothing. `check` now includes the construction/literal
-diagnostic filter (see test_mut_check_filter.py); the tests here document
-the diagnostic shapes that filter must -- and must not -- touch, alongside
-guarantees the underlying checker enforces natively.
+silently doing nothing. The patched `ty` accepts fresh values and immutable types at `Mut` positions
+(see test_mut_check_mut_positions.py); the tests here document the diagnostic shapes
+that must -- and must not -- appear, alongside guarantees the checker enforces
+natively.
 """
 
 from _checkers import FIXTURES_DIR, diagnostics_text, is_clean

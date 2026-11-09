@@ -12,7 +12,7 @@ emulates `ty`'s own auto-detection when stdout isn't a terminal.
 Color codes also land inside the message text itself (e.g. `]` and `:` on
 the header line are separated by a reset/bold pair), which breaks naive
 substring/regex matching against `Diagnostic.text` -- `_ty._parse` and the
-`_filter` exemption check match on a `strip_ansi`'d copy
+`_ty._parse` match on a `strip_ansi`'d copy
 for that reason, while keeping the original colored block for display.
 
 As of `ty` 0.0.82, the header line also carries an OSC 8 terminal hyperlink

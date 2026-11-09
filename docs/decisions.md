@@ -66,7 +66,7 @@ confirmed that `ty`, mypy and pyright all reject both a read-only `@property` an
 variable, got read-only attribute"). `mut_check_protocol_conformance_bad.py` and its
 test (`test_protocol_conformance_catches_mut_mismatch`) pinned `ty`'s `Mut`-tag mismatch,
 no longer a real scenario, and were removed. That test was also the only one exercising
-`mut_check._filter`'s "ignore `Mut[` mentions nested under a `└──` tree" restriction;
+the removed `mut_check._filter`'s "ignore `Mut[` mentions nested under a `└──` tree" restriction;
 `test_nested_mismatch_is_not_suppressed_as_a_fresh_construction` now pins that instead,
 using a protocol *method* returning `Mut[...]` (a real mismatch with the same nested
 shape, no field mutability involved), with a matching control. Confirmed it fails when
@@ -105,7 +105,7 @@ cost is avoided entirely.
 hatch are implemented and tested. Attribute *writes* and initializer writes are enforced
 by the `ty` fork (see "Forking `ty`" and "Initializers have an implicit `Mut` self"),
 which superseded the "Follow-ups" below. The old protocol fixture/test and the stale
-source comments are removed (the `_filter` nested-tree rule that fixture pinned has a
+source comments are removed (the nested-tree rule of the removed `_filter` that fixture pinned has a
 replacement test).
 
 **Decision.** Fields have no mutability of their own. Through a `Mut` owner (including
@@ -191,12 +191,10 @@ plain parameter can mutate such a field; initializing it with a fresh value is a
 in both forms (`self.x = {}` and `self.x: Mut[...] = []`); storing a plain reference in
 it is rejected, since that would hand mutation access to something its other holders
 can't mutate. Rebinding through a plain owner follows the same rule (fresh value fine,
-plain reference rejected). Getting there needed two fixes to the construction exemption
-in `mut_check._filter`: `ty` words the attribute form "assignable to attribute `x` of
-type `Mut[...]`", which the old message pattern missed, and it points at the whole
-attribute target rather than the value, so the exemption is also keyed on the target of
-an assignment whose value is fresh (assignment and annotated assignment only -- a fresh
-right-hand side of `+=` says nothing about whether the result is fresh).
+plain reference rejected). The fork types a fresh value as carrying the marker where the
+field's declared type asks for `Mut`, so the attribute target needs no special case. A fresh
+right-hand side of `+=` says nothing about whether the `__iadd__` result is fresh, so
+augmented assignment is not covered.
 
 *Spelling:* it reuses `Mut`, so on a field it means "always mutable", unlike on a
 parameter, where it means "permission to mutate". Revisit if that reads confusingly.
@@ -297,9 +295,10 @@ absence of a capability must mean something, but transparency requires unmarked 
 to equal plain `T`, and `ty` deliberately never consults `object.__setattr__`
 (`MRO_NO_OBJECT_FALLBACK`). So write enforcement is a use-site rule, and only a
 checker that knows every receiver's type can apply it exactly (chains like
-`a.b.c = v`, returns, calls). The custom pass sees syntax only. Owning `ty` also
-removes the `_filter` suppression layer and the `__getattr__` union trick, restores
-typo errors on `Mut` owners, and yields a language server for free.
+`a.b.c = v`, returns, calls). The custom pass sees syntax only. Owning `ty` also let the
+post-hoc `_filter` suppression layer go (patches 0004 and 0005), and would remove the
+`__getattr__` union trick and restore typo errors on `Mut` owners. It yields a language
+server for free.
 
 **Measured cost** (one sample, ty 0.0.85 base): a 104-line Rust patch plus mdtests
 applied with zero conflicts onto upstream `main` 156 commits later; build plus the
@@ -329,8 +328,7 @@ type, so `A & B <: A` still accepts every write valid for `A` (maintainers rejec
 alternative of making intersection writes require every element, astral-sh/ruff#29804,
 astral-sh/ty#4862). Dynamic owners are never flagged, and the rule is inert unless
 `immutablepy` is importable, so plain `ty` code is unaffected. Past the capability check, a write through `X & MutMarker` is validated as a write through
-plain `X` (patch 0003), so diagnostics name the declared field type, which
-`mut_check._filter` relies on to exempt a fresh value written to a `Mut` field. Initializers get an
+plain `X` (patch 0003), so diagnostics name the declared field type. Initializers get an
 implicit `Mut` receiver (see "Initializers have an implicit `Mut` self"). The patched binary is required: `mut_check._ty` builds it with `ty-patches/build.sh` when it
 is missing or older than the patches (`.ty-fork/ty.stamp`), and raises if that fails rather
 than falling back to stock `ty`, which would silently accept these writes.
@@ -361,12 +359,11 @@ unless annotated.
 
 **`__new__` and classmethod constructors.** An object built in a local is not given
 implicit `Mut`; it follows the ordinary rule that a construction site satisfies a `Mut`
-position. `mut_check._filter` therefore treats `cls(...)` (where `cls` is the first
-parameter of a classmethod or `__new__`), `super().__new__(...)` and `object.__new__(...)`
-as fresh, like naming the class, so `obj: Mut[Self] = cls()` passes. Before that they were
-rejected, since the filter only recognized a class named at the call site. A local still
-needs the explicit `Mut[Self]`; an unannotated `obj = cls()` stays read-only. The match is
-by name within the file, like the class-name match, so it is not scope-aware.
+position. The fork treats `cls(...)` (a call of `type[Self]`), `super().__new__(...)` and
+`object.__new__(...)` as fresh, like naming the class, so `obj: Mut[Self] = cls()` passes. A
+local still needs the explicit `Mut[Self]`; an unannotated `obj = cls()` stays read-only.
+Freshness comes from the callee's type, so a local that shadows `cls` or an unrelated `cls`
+parameter is not mistaken for a class.
 
 ### Intersection types (internal only)
 
@@ -383,6 +380,11 @@ just `int` to mypy/pyright/anything else, zero configuration needed, zero breaka
 possible.
 
 ### Hybrid enforcement: `ty` + custom filter
+
+**Superseded (patches 0004 and 0005).** The filter described here is gone: the fork accepts
+immutable values, fresh values and pre-declared `for`/`with` targets at `Mut` positions
+itself (see "Constructors and literals satisfy `Mut` positions" and "Immutable types always
+satisfy `Mut[T]`" below). Kept as the trail of what the filter had to work around.
 
 `ty` natively enforces `Mut[T] <: T` — a `Mut[T]` value is accepted where `T` is
 expected. But the reverse (plain `T` assigned to a `Mut[T]` position) is rejected,
@@ -410,8 +412,7 @@ a fresh event, and the declaration already fixes the target's type for the rest 
 exempt, so `a, b = get_values()` into a `Mut[list[int]]` target is still rejected. A value of
 an immutable type is accepted at any `Mut` position by the intersection-assignability check
 itself, so augmented assignment (`total += i`) on an immutable `X` needs no filter either.
-The old filters read the type or position out of `ty`'s rendered diagnostic; they were
-`mut_check._immutable` (removed) and the `for`/`with` part of `mut_check._filter`.
+The old filters read the type or position out of `ty`'s rendered diagnostic.
 
 Augmented assignment on a *mutable* `X` rebinds the target to whatever `__iadd__` returns,
 so the declared return type decides, like any function result: `-> Self` (what the
@@ -440,8 +441,8 @@ real assignment is always free, establishing it as non-`Mut` by default unless a
 declared otherwise; every assignment after that (plain or augmented — augmented always
 presupposes an existing value) needs `Mut`. Parameters have no free first assignment,
 since the call itself already bound them. `for`/`with`/unpacking target bindings
-establish/preserve status but are never themselves a violation, matching the exemption
-`mut_check._filter` already gives the corresponding `ty` diagnostics — only a
+establish/preserve status but are never themselves a violation, matching how the
+patched `ty` accepts those bindings — only a
 *subsequent* reassignment inside the body is checked. A bare `AnnAssign` (`x: T`, no
 value) sets permission only, not boundness — conflating the two was a real bug caught
 while building this (`b: list[int]` followed by unpacking into `b` looked like a second
@@ -527,47 +528,39 @@ exact use site, free to satisfy whatever the context needs, the same way `x: flo
 works even though `5` is literally an `int`. This is the same construction-time
 exemption as for fields, generalized: `x: Mut[list[int]] = [1, 2, 3]` (assignment),
 `def f() -> Mut[Box]: return Box()` (return value), `f(Box())` where `f`'s parameter is
-`Mut[Box]` (call argument) — `ty` always points its false-positive diagnostic at the
-expression's own position regardless of which of these three it is, so
-`mut_check._filter.filter_construction_exemption` matches purely on position, with no
-need to special-case `AnnAssign`/`Return`/`Call` separately.
+`Mut[Box]` (call argument).
 
-Literal displays and comprehensions/generator expressions always count as having no
-prior commitment. Calls are narrower — only **class-instantiation calls**, not
-arbitrary function calls: instantiating a class has a *language-level* freshness
-guarantee (`__new__` always allocates, whatever `__init__` does with it); an arbitrary
-function's return value has no such guarantee — its type is whatever its *signature*
-declares, a real prior commitment regardless of what the body does internally. An
-earlier version treated any bare-name call as having no prior commitment, which meant
-inferring that for `get_values()` (an ordinary function) from its *implementation*
-(happened to construct fresh lists) rather than its *declared return type* (plain, no
-`Mut` anywhere) — exactly the "no implicit inference from bodies" mistake this design
-already rejects elsewhere (see "Methods and per-field mutability"), just not caught
-here until the fixture built on that premise was checked against it. So a bare-name
-call only counts if the name is a locally-`class`-defined name or a built-in mutable-
-container constructor (`list`, `dict`, `set`, `bytearray`) — immutable built-in
-constructors aren't needed here since the fork already accepts a value of an immutable type
-at any `Mut` position, regardless of origin. **Except** method calls (`obj.method(...)`): the call's own AST
-position coincides with the *receiver* `obj`'s, not with anything the call returns, so
-treating every call as fresh wrongly exempted `c.increment()` on a plain receiver `c`
-— not because `c` is "aliased," but because `c`'s type was already fixed as plain
-`Counter` by its own declaration (e.g. a function parameter), the same reason a `Name`
-reference is never exempt (confirmed as a real overreach bug too). Also confirmed:
-matching on any `Mut[` mention anywhere in a diagnostic's text is too broad, since a
-Protocol structural mismatch (see "Protocols") can mention `Mut[` three levels deep
-inside a `└──` tree explaining an unrelated per-field type mismatch — the filter only
-matches non-nested lines.
+**Implementation (patch 0005).** Where an expression's type context carries `MutMarker`, a
+fresh expression is inferred as `T & MutMarker`. Every consumer (assignment, argument, return,
+attribute write) then accepts it through ordinary assignability, with no per-site handling.
+This replaced a Python filter that matched the position `ty` pointed at; matching on types
+fixed that filter's gaps (a shadowed or imported class name, `cls`, nested element positions)
+and made the rule apply in the language server too. A union context such as `Mut[X] | None`
+counts as asking for `Mut`. A collection display infers its element types from its context,
+so the marker is removed from the context it passes down, which keeps
+`Mut[list[Mut[User]]] = [existing]` rejected on the element.
 
-`cls(...)` in a classmethod or `__new__`, `super().__new__(...)` and `object.__new__(...)` count
-as constructions too (see "Initializers have an implicit `Mut` self").
+Literal displays and comprehensions/generator expressions always count as having no prior
+commitment. Calls are narrower — only **class-instantiation calls**, not arbitrary function
+calls: instantiating a class has a *language-level* freshness guarantee (`__new__` always
+allocates, whatever `__init__` does with it); an arbitrary function's return value has no
+such guarantee — its type is whatever its *signature* declares, a real prior commitment
+regardless of what the body does internally. An earlier version treated any bare-name call
+as having no prior commitment, which meant inferring that for `get_values()` (an ordinary
+function) from its *implementation* (happened to construct fresh lists) rather than its
+*declared return type* — exactly the "no implicit inference from bodies" mistake this design
+already rejects elsewhere (see "Methods and per-field mutability"). Method calls
+(`obj.method(...)`) are not fresh for the same reason: `c.increment()` on a plain receiver
+`c` has the type its signature gives it. A class counts when the callee's type is a class
+(including a generic alias such as `Box[int]`) or `type[...]`, or the call is
+`super().__new__(...)`/`object.__new__(...)`. Immutable built-in constructors need no case of
+their own, since a value of an immutable type satisfies any `Mut` position.
 
 This can't distinguish a constructor that returns fresh state from one that returns a
 cached/shared object — same structural-typing tradeoff the rest of this design already
 makes. Not covered: a `Name` referring to a value obtained earlier (even from a
-class-instantiation call) — only the call/literal/comprehension's own position has no
-prior commitment, not every later reference to whatever it produced; or calls to
-imported/external classes (only locally-`class`-defined names are recognized, a static
-AST check, not a name lookup).
+class-instantiation call) — only the expression's own type is affected, not every later
+reference to whatever it produced.
 
 ### Pre-declaration for loops, unpacking, and `with` — confirmation trail
 
@@ -653,7 +646,7 @@ every other stub that references the real `list`.
 Neither approach was pursued to completion, since the shadow-type problem makes
 `__builtins__.pyi` overrides unusable for the real goal regardless. The AST-filter
 alternative (recognizing `list.append`-style calls as
-construction-exemption cases in `mut_check._filter`) remains a viable fallback that
+construction-exemption cases in the since-removed `mut_check._filter`) remains a viable fallback that
 avoids tracking typeshed at all — worth weighing against this once someone actually
 implements either.
 

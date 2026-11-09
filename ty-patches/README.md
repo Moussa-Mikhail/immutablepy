@@ -28,6 +28,7 @@ merge or rebase; they aren't versioned, so install them per machine. Otherwise, 
 | 0002 `__init__`/`__post_init__` receive an implicitly `Mut` `self` | immutablepy-specific | not applicable |
 | 0003 writes through a `Mut` owner are checked as for a plain owner | immutablepy-specific | not applicable |
 | 0004 immutable values and `for`/`with` targets satisfy `Mut` positions | immutablepy-specific | not applicable |
+| 0005 fresh values are typed `Mut` where `Mut` is requested | immutablepy-specific | not applicable |
 
 Rejected upstream, don't re-add: requiring every declaring element of an intersection to accept an
 attribute write (astral-sh/ruff#29804, astral-sh/ty#4862). `A & B <: A` must accept writes valid for

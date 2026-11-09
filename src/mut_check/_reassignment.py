@@ -55,9 +55,8 @@ free first assignment, since the call itself already bound them. A local's
 first real assignment establishes its boundness (defaulting permission to
 non-`Mut` if no prior declaration set it) and is never itself a violation.
 `for`/`with`/unpacking target bindings establish boundness the same way and
-are also never themselves a violation -- matching the exemption
-`mut_check._filter` already gives the corresponding `ty` diagnostics --
-only a *subsequent* reassignment/augmented-assignment is checked.
+are also never themselves a violation -- matching how the patched `ty`
+accepts those bindings -- only a *subsequent* reassignment/augmented-assignment is checked.
 """
 
 from ast import (

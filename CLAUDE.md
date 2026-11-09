@@ -114,12 +114,11 @@ unanalyzed third-party/untyped code.
 - The private `ty` instance resolves `Mut[T]` to a real `Intersection[T, MutMarker]`
   type internally. Users' own type checkers see the plain transparent definition
   (`type Mut[T] = T`) — zero config, zero breakage for them.
-- Hybrid enforcement: `ty`'s native `Mut[T] <: T` checking; rules `ty` can't express live
-  in the fork (attribute writes require a `Mut` owner, initializers get an implicit `Mut`
-  `self`); a custom filter (`mut_check._filter`) suppresses `ty`'s
-  false-positive "plain `T` not assignable to `Mut[T]`" diagnostics at construction
-  sites (immutable values and pre-declared `for`/`with` targets are handled in the fork); and a custom AST pass (`mut_check._reassignment`) owns local/parameter
-  reassignment.
+- Enforcement lives in the patched `ty`: its native `Mut[T] <: T` checking, attribute writes
+  requiring a `Mut` owner, an implicit `Mut` `self` in initializers, and immutable values,
+  fresh values (displays, comprehensions, class instantiation) and pre-declared `for`/`with`
+  targets satisfying `Mut` positions. The one custom pass, `mut_check._reassignment`, owns
+  local/parameter reassignment; `mut_check._ty` runs the binary.
 - Stdlib/third-party support: only genuinely mutable stdlib types (`list`, `dict`,
   `set`, `bytearray`, ...) need stubbing, via a vendored `stubs/typeshed` fork pointed
   to by `ty.toml`'s `typeshed` setting (replaces `ty`'s embedded default entirely, not
