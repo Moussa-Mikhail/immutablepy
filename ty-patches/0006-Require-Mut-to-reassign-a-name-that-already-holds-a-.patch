@@ -1,0 +1,535 @@
+From 1bd622061799265f46f77b371209a5316c32109b Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Sun, 8 Nov 2026 18:50:43 -0600
+Subject: [PATCH 6/7] Require `Mut` to reassign a name that already holds a
+ value (immutablepy)
+
+A local or parameter that an earlier binding reaches can be assigned again only if its
+declared type carries `MutMarker`. Reuses the reachability analysis behind the `Final`
+reassignment check, so the first assignment, each `if` arm and each loop body's own first
+assignment are free, and `global`/`nonlocal` names are not checked. Scopes that declare no
+`Mut` of their own are skipped (incremental adoption); class bodies and comprehensions are
+gated by their enclosing function or module. Replaces `mut_check._reassignment`'s
+checking.
+---
+ .../mdtest/mutability_reassignment.md         | 274 ++++++++++++++++++
+ .../src/types/diagnostic.rs                   |  25 ++
+ .../src/types/infer/builder.rs                |  72 ++++-
+ .../infer/builder/attribute_assignment.rs     |   2 +-
+ .../src/types/mutability.rs                   |  43 ++-
+ 5 files changed, 407 insertions(+), 9 deletions(-)
+ create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
+new file mode 100644
+index 0000000000..88cb4a9515
+--- /dev/null
++++ b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
+@@ -0,0 +1,274 @@
++# Reassignment requires `Mut`
++
++```toml
++[environment]
++python-version = "3.13"
++```
++
++A name that already holds a value can be assigned again only if it is declared `Mut`.
++
++## The first assignment is free
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A name takes its first value without `Mut`; a later assignment needs it. A scope that declares
++`Mut` somewhere is checked, so `opt_in` below switches checking on for the function.
++
++```py
++from immutablepy import Mut
++
++def f(opt_in: Mut[list[int]]):
++    x = 1
++    x = 2  # error: [reassignment-without-mut]
++    y: Mut[int] = 1
++    y = 2
++    y += 1
++```
++
++## Augmented assignment
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++`x += 1` presupposes an existing value, so it is a reassignment.
++
++```py
++from immutablepy import Mut
++
++def f(opt_in: Mut[list[int]]):
++    x = 1
++    x += 1  # error: [reassignment-without-mut]
++    y: Mut[int] = 1
++    y += 1
++```
++
++## Parameters
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A parameter is bound by the call, so assigning to it is a reassignment unless it is declared `Mut`.
++`*args` and `**kwargs` have no spelling that makes them `Mut`.
++
++```py
++from immutablepy import Mut
++
++def f(a: int, b: Mut[int], *args: int, **kwargs: int):
++    a = 1  # error: [reassignment-without-mut]
++    b = 1
++    args = ()  # error: [reassignment-without-mut]
++    kwargs = {}  # error: [reassignment-without-mut]
++```
++
++## Branches and loops
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Only an earlier binding that reaches the assignment counts: neither arm of an `if` nor a loop body's
++own first assignment is a reassignment.
++
++```py
++from immutablepy import Mut
++
++def f(c: bool, items: list[int], opt_in: Mut[list[int]]):
++    if c:
++        x = 1
++    else:
++        x = 2
++    for item in items:
++        y = item * 2
++```
++
++## `for`, `with` and unpacking targets
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++These bindings are first assignments, and a later assignment to the same name is checked.
++
++```py
++import io
++
++from immutablepy import Mut
++
++def f(opt_in: Mut[list[int]], pairs: list[tuple[int, int]]):
++    for i in range(3):
++        pass
++    i = 5  # error: [reassignment-without-mut]
++    with io.StringIO() as buffer:
++        pass
++    buffer = None  # error: [reassignment-without-mut]
++    a, b = 1, 2
++    a = 3  # error: [reassignment-without-mut]
++```
++
++## A declaration alone is not a binding
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++`x: T` with no value declares permission without binding, so the first assignment is still free.
++
++```py
++from immutablepy import Mut
++
++def f(opt_in: Mut[list[int]]):
++    x: list[int]
++    x = [1]
++    y: Mut[list[int]]
++    y = [1]
++    y = [2]
++```
++
++## Scopes that declare no `Mut` are skipped
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Adoption is incremental: a function or module with no `Mut` declaration of its own is not checked.
++A nested function is gated by its own declarations, not its parent's.
++
++```py
++from immutablepy import Mut
++
++def untouched():
++    x = 1
++    x = 2
++
++def outer(opt_in: Mut[list[int]]):
++    x = 1
++    x = 2  # error: [reassignment-without-mut]
++
++    def inner():
++        y = 1
++        y = 2
++```
++
++## Class bodies and comprehensions
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++A class body or comprehension is gated by the function or module around it.
++
++```py
++from immutablepy import Mut
++
++opt_in: Mut[list[int]] = []
++
++class C:
++    x = 1
++    x = 2  # error: [reassignment-without-mut]
++
++values = [n for n in range(3)]
++```
++
++## Names from an enclosing scope
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++`global` and `nonlocal` names are not modeled, so assigning to one is not reported.
++
++```py
++from immutablepy import Mut
++
++counter = 0
++
++def bump(opt_in: Mut[list[int]]):
++    global counter
++    counter = 1
++    counter = 2
++```
++
++## A function that returns
++
++A `Mut` declaration still opts the function in when the function ends in `return`.
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++def f(m: Mut[int], x: int):
++    x = 5  # error: [reassignment-without-mut]
++    return m
++
++def g():
++    x = 1
++    x = 2
++    return x
++```
+diff --git a/crates/ty_python_semantic/src/types/diagnostic.rs b/crates/ty_python_semantic/src/types/diagnostic.rs
+index 2ccbd12156..7a2365f1d7 100644
+--- a/crates/ty_python_semantic/src/types/diagnostic.rs
++++ b/crates/ty_python_semantic/src/types/diagnostic.rs
+@@ -100,6 +100,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
+     registry.register_lint(&UNSOUND_YIELD);
+     registry.register_lint(&INVALID_ASSIGNMENT);
+     registry.register_lint(&MUTABILITY_REQUIRED);
++    registry.register_lint(&REASSIGNMENT_WITHOUT_MUT);
+     registry.register_lint(&UNSOUND_ASSIGNMENT);
+     registry.register_lint(&INVALID_AWAIT);
+     registry.register_lint(&INVALID_BASE);
+@@ -518,6 +519,15 @@ declare_lint! {
+     }
+ }
+ 
++declare_lint! {
++    /// Detects reassignment of a local or parameter that is not declared `Mut`.
++    pub(crate) static REASSIGNMENT_WITHOUT_MUT = {
++        summary: "detects reassignment of a name that is not declared `Mut`",
++        status: LintStatus::stable("0.0.85"),
++        default_level: Level::Error,
++    }
++}
++
+ declare_lint! {
+     #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
+     pub(crate) static UNSOUND_ASSIGNMENT = {
+@@ -2337,6 +2347,21 @@ pub(super) fn report_mutability_required(
+     }
+ }
+ 
++pub(super) fn report_reassignment_without_mut(
++    context: &InferContext,
++    range: TextRange,
++    name: &str,
++) {
++    if let Some(builder) = context.report_lint(&REASSIGNMENT_WITHOUT_MUT, range) {
++        let mut diagnostic = builder.into_diagnostic(format_args!(
++            "Cannot reassign `{name}`, which is not declared `Mut`"
++        ));
++        diagnostic.help(format_args!(
++            "Declare it as `{name}: Mut[...]` to allow reassignment"
++        ));
++    }
++}
++
+ pub(super) fn report_invalid_attribute_assignment(
+     context: &InferContext,
+     range: TextRange,
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index 84a0693726..fdd5876ade 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -71,9 +71,9 @@ use crate::types::diagnostic::{
+     INVALID_ENUM_MEMBER_ANNOTATION, INVALID_LEGACY_TYPE_VARIABLE, INVALID_NEWTYPE,
+     INVALID_PARAMSPEC, INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_BOUND,
+     INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT, MISMATCHED_SENTINEL_NAME,
+-    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_ATTRIBUTE,
+-    UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD,
+-    UNSUPPORTED_OPERATOR, YieldKind, autofix_with_notimplementederror,
++    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, REASSIGNMENT_WITHOUT_MUT,
++    UNRESOLVED_ATTRIBUTE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
++    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, autofix_with_notimplementederror,
+     hint_if_stdlib_attribute_exists_on_other_versions,
+     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
+     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
+@@ -86,9 +86,9 @@ use crate::types::diagnostic::{
+     report_match_pattern_against_non_runtime_checkable_protocol,
+     report_match_pattern_against_typed_dict, report_mismatched_type_name,
+     report_possibly_missing_attribute, report_possibly_unresolved_reference,
+-    report_too_many_positional_patterns_for_class_pattern, report_undefined_reveal,
+-    report_unsound_assignment, report_unsound_yield, report_unsupported_augmented_assignment,
+-    report_unsupported_comparison,
++    report_reassignment_without_mut, report_too_many_positional_patterns_for_class_pattern,
++    report_undefined_reveal, report_unsound_assignment, report_unsound_yield,
++    report_unsupported_augmented_assignment, report_unsupported_comparison,
+ };
+ use crate::types::dict::dict_literal_key_value_types;
+ use crate::types::enums::{enum_ignored_names, is_enum_class_by_inheritance};
+@@ -1969,6 +1969,64 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         self.bindings.insert(definition, inferred_ty);
+     }
+ 
++    /// Reports `x = ...`, `x += ...` and similar when `x` already holds a value in this scope and
++    /// is not declared `Mut`.
++    ///
++    /// The first assignment is free, as is each branch of an `if` and each iteration of a loop
++    /// body, since no earlier binding reaches them. Names from enclosing scopes
++    /// (`global`/`nonlocal`) are not checked. Scopes that declare no `Mut` are skipped; see
++    /// `mutability::scope_declares_mut`.
++    fn check_reassignment_without_mut(&self, binding: &AddBinding<'db, '_>) {
++        let db = self.db();
++        let env = self.program_environment();
++        let definition = binding.binding;
++        let file_scope_id = definition.file_scope(db);
++        let place_table = self.index.place_table(file_scope_id);
++        let Some(symbol) = place_table.place(definition.place(db)).as_symbol() else {
++            return;
++        };
++        if !binding.is_local
++            || !mutability::is_value_binding(db, definition)
++            || !self.context.is_lint_enabled(&REASSIGNMENT_WITHOUT_MUT)
++            || !self.mutability_checks_enabled()
++            || binding
++                .declared_ty
++                .is_some_and(|ty| mutability::carries_mut_marker(db, env, ty))
++        {
++            return;
++        }
++        let use_def = self.index.use_def_map(file_scope_id);
++        let already_bound = use_def.bindings_at_definition(definition).any(|bindings| {
++            bindings
++                .binding
++                .definition()
++                .is_some_and(|previous| mutability::is_value_binding(db, previous))
++        });
++        if !already_bound {
++            return;
++        }
++        // Classes and comprehensions are not gated themselves; their enclosing function or module is.
++        let mut gating_scope = file_scope_id;
++        while matches!(
++            self.index.scope(gating_scope).kind(),
++            ScopeKind::Class | ScopeKind::Comprehension | ScopeKind::TypeParams
++        ) && let Some(parent) = self.index.scope(gating_scope).parent()
++        {
++            gating_scope = parent;
++        }
++        if mutability::scope_declares_mut(
++            db,
++            env,
++            gating_scope.to_scope_id(db, self.program_file()),
++        ) {
++            report_reassignment_without_mut(
++                &self.context,
++                binding.node.range(),
++                symbol.name().as_str(),
++            );
++        }
++    }
++
+     /// Checks an assigned value against its target's declared type and reports any mismatch.
+     ///
+     /// Returns `true` when the value is assignable, even if the stricter `unsound-assignment`
+@@ -13536,6 +13594,8 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
+ 
+         let mut bound_ty = inferred_ty;
+ 
++        builder.check_reassignment_without_mut(&self);
++
+         if self.qualifiers.contains(TypeQualifiers::FINAL) {
+             let mut previous_bindings = use_def.bindings_at_definition(self.binding);
+ 
+diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+index a67752964a..f6ca71c87b 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+@@ -29,7 +29,7 @@ use ty_module_resolver::ModuleName;
+ 
+ impl<'db> TypeInferenceBuilder<'db, '_> {
+     /// The owner-capability check only applies where `immutablepy` is importable.
+-    fn mutability_checks_enabled(&self) -> bool {
++    pub(super) fn mutability_checks_enabled(&self) -> bool {
+         ModuleName::new_static("immutablepy")
+             .is_some_and(|name| self.module_type_from_name(&name).is_some())
+     }
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index b7442e59f9..924d1b04f7 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -5,10 +5,11 @@
+ //! independent of whether `v` is assignable to the field's type.
+ 
+ use ty_module_resolver::{ModuleName, file_to_module, resolve_module_confident};
+-use ty_python_core::ProgramFile;
+ use ty_python_core::definition::{Definition, DefinitionKind, TargetKind};
++use ty_python_core::scope::ScopeId;
++use ty_python_core::{ProgramFile, use_def_map};
+ 
+-use crate::place::{DefinedPlace, Place, imported_symbol};
++use crate::place::{DefinedPlace, Place, imported_symbol, place_from_declarations};
+ use crate::types::{ClassType, IntersectionBuilder, MemberLookupPolicy, Type, UnionType};
+ use crate::{Db, ProgramEnvironment};
+ 
+@@ -170,6 +171,44 @@ pub(super) fn fresh_value_type<'db>(
+         .build()
+ }
+ 
++/// Whether a binding of this kind sets a name's value, as opposed to defining a function, class
++/// or import. Only these count as "already bound" and as reassignments.
++pub(super) fn is_value_binding(db: &dyn Db, definition: Definition<'_>) -> bool {
++    matches!(
++        definition.kind(db),
++        DefinitionKind::Assignment(_)
++            | DefinitionKind::AnnotatedAssignment(_)
++            | DefinitionKind::AugmentedAssignment(_)
++            | DefinitionKind::For(_)
++            | DefinitionKind::WithItem(_)
++            | DefinitionKind::Parameter(_)
++            | DefinitionKind::LambdaParameter(_)
++    )
++}
++
++/// Whether `scope` declares `Mut[...]` on a parameter or variable of its own.
++///
++/// Reachable declarations rather than those live at the end of the scope: a function that
++/// ends in `return` has an unreachable end, which would hide every declaration.
++///
++/// Adoption is incremental: a function or module with no `Mut` declaration is not checked for
++/// reassignment, so adding `Mut` to one function does not force it onto its neighbours.
++pub(super) fn scope_declares_mut<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    scope: ScopeId<'db>,
++) -> bool {
++    use_def_map(db, scope)
++        .all_reachable_symbols()
++        .any(|(_, declarations, _)| {
++            place_from_declarations(db, env, declarations)
++                .ignore_conflicting_declarations()
++                .place
++                .ignore_possibly_undefined()
++                .is_some_and(|ty| carries_mut_marker(db, env, ty))
++        })
++}
++
+ /// Whether `ty` is guaranteed to carry `MutMarker` (every union member must).
+ pub(super) fn carries_mut_marker<'db>(
+     db: &'db dyn Db,
+-- 
+2.56.0
+

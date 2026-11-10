@@ -18,9 +18,7 @@ nested inside a structural type (see
 `test_nested_mismatch_is_not_suppressed_as_a_fresh_construction`).
 """
 
-from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
-
-from mut_check import check
+from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 INT_LITERAL = FIXTURES_DIR / "mut_check_filter_int_literal.py"
 STR_LITERAL = FIXTURES_DIR / "mut_check_filter_str_literal.py"

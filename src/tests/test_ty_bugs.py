@@ -1,53 +1,22 @@
-"""Pins a confirmed, still-open `ty` bug found while vendoring the patched
-typeshed fork's `Mut`-aware stdlib container stubs, so an upstream fix shows
-up here as a failing test instead of going unnoticed -- same pattern as
-test_mut_self_mypy_bug.py for a mypy quirk.
+"""Pins the patched `ty` against a still-open upstream bug it works around.
 
-`ty`'s other two Self-through-generic-type-alias bugs
-(`test_ty_still_rejects_self_in_intersection_on_mut_receiver` and
-`test_ty_rejects_mut_self_on_generic_class`, pinning
-mut_check_ty_bug_self_in_intersection.py and mut_self_generic_class_ty_bug.py)
-were retired here: fixed upstream by astral-sh/ruff#28890 (commit `162c08c`),
-released in `ty` 0.0.85, where both tests fail as their docstrings
-predicted -- see docs/decisions.md's "`ty` bug: `Self` doesn't substitute
-through a generic type alias" section for the full trail. The `Mut[S]` stub
-workaround (`list.S` etc. in stubs/typeshed/stdlib/builtins.pyi) stays
-regardless; reverting it to `Mut[Self]` would be possible but has no benefit.
+Subscript assignment on a `Mut` receiver (`xs[0] = 1`) is rejected by stock `ty`: its
+`Type::Intersection` branch in `validate_subscript_assignment_impl` tries each member of
+`list[int] & MutMarker` alone, and neither satisfies a `self: Mut[S]` receiver. Patch 0008
+takes the whole-receiver `__setitem__` call instead, so the fork accepts it. Drop the patch
+once upstream fixes this; see docs/decisions.md's "`ty` bug: subscript assignment..." section.
 
-Uses `mut_check._ty.run` directly, bypassing `mut_check.check`'s filters --
-this bug has no `mut_check`-layer exemption (a subscript-assignment one was
-tried and found unsound, see docs/decisions.md's "Open `ty` bug: subscript
-syntax..." section), so this pins raw `ty` output, not `mut_check`'s.
+The other two `ty` bugs once pinned here (`Self` through a generic type alias) were fixed
+upstream by astral-sh/ruff#28890 and released in `ty` 0.0.85.
 """
 
-from _checkers import FIXTURES_DIR
+from _checkers import FIXTURES_DIR, check
 
-# noinspection protected-member
-from mut_check import _ty
-
-SUBSCRIPT_ASSIGNMENT_BUG = FIXTURES_DIR / "mut_check_ty_bug_subscript_assignment.py"
+SUBSCRIPT_ASSIGNMENT = FIXTURES_DIR / "mut_check_ty_bug_subscript_assignment.py"
 
 
-def test_ty_still_rejects_subscript_assignment_on_mut_receiver() -> None:
-    """`xs[0] = 1` on a genuinely `Mut[list[int]]` receiver should type-check
-    clean -- the equivalent `xs.__setitem__(0, 1)` call does, on the
-    identical receiver (see mut_check_stdlib_container_mutation_ok.py) --
-    but `ty`'s subscript-assignment special form doesn't consult the
-    receiver's `Mut`-intersection self-typing at all, so it doesn't.
+def test_subscript_assignment_on_mut_receiver_is_accepted() -> None:
+    """`xs[0] = 1` on a `Mut[list[int]]` receiver type-checks clean, like `xs.__setitem__(0, 1)`."""
+    diagnostics = check(SUBSCRIPT_ASSIGNMENT)
 
-    If this test starts failing, `ty` has fixed its subscript-assignment
-    resolution -- worth revisiting whether the natural syntax is usable
-    again, and whether a `mut_check`-layer exemption would now be safe (the
-    earlier attempt wasn't just permission-blind: `ty` couldn't validate the
-    *assigned value* either once the receiver carried `MutMarker`, so a
-    wrong element type or an unrelated type mismatch produced the identical
-    diagnostic shape as this false positive -- confirm that's fixed too,
-    not just this exact case, before reintroducing one).
-    """
-    diagnostics = _ty.run(SUBSCRIPT_ASSIGNMENT_BUG)
-    text = "\n\n".join(d.text for d in diagnostics)
-
-    assert len(diagnostics) == 1, text
-    assert diagnostics[0].code == "invalid-assignment"
-    assert "Invalid subscript assignment" in text
-    assert "The full type of the subscripted object is" in text
+    assert diagnostics == [], "\n\n".join(d.text for d in diagnostics)

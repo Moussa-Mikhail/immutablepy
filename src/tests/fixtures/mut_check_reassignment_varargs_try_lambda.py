@@ -1,4 +1,4 @@
-"""Three shapes `mut_check._reassignment` must handle, each a real violation:
+"""Three shapes the `reassignment-without-mut` rule must handle, each a real violation:
 
 * `*args`/`**kwargs` are bound from the call and never `Mut`, so reassigning
   either is a violation just like any plain parameter.
@@ -20,7 +20,7 @@ def varargs(*args: int, **kwargs: int) -> None:
 
 def try_body(_x: int) -> None:
     try:
-        _x = 1
+        _x = int("1")
     except ValueError:
         _opt_in: Mut[int] = 0
 

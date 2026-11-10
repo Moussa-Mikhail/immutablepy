@@ -9,9 +9,7 @@ that must -- and must not -- appear, alongside guarantees the checker enforces
 natively.
 """
 
-from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
-
-from mut_check import check
+from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 REJECTS_ALIASED_T = FIXTURES_DIR / "mut_check_rejects_aliased_t.py"
 ACCEPTS_MUT_WHERE_T_EXPECTED = FIXTURES_DIR / "mut_check_accepts_mut_where_t_expected.py"

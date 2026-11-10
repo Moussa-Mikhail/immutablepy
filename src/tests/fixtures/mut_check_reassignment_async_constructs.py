@@ -1,4 +1,4 @@
-"""Async counterparts of the plain constructs `mut_check._reassignment` already
+"""Async counterparts of the plain constructs the `reassignment-without-mut` rule already
 checks -- an `async def` parameter, an `async for` target, and an
 `async with` target each bind a name exactly like their sync forms, so a
 reassignment in the body is a violation without `Mut`. Each function opts

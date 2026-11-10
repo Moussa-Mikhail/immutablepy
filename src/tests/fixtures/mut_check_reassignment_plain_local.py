@@ -1,5 +1,5 @@
 """A plain local's first assignment is always free; the second one, without
-`Mut`, is a violation `mut_check._reassignment` catches (`ty` doesn't) --
+`Mut`, is a violation the `reassignment-without-mut` rule catches (`ty` doesn't) --
 once this module's opted in via a `Mut` annotation of its own, per
 CLAUDE.md's "Incremental adoption" ratchet.
 """

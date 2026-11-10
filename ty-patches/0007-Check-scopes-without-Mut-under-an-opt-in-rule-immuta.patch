@@ -1,0 +1,203 @@
+From ea55865d40d9fdc94aba2ee2e32881b848eb757e Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Sun, 8 Nov 2026 18:52:55 -0600
+Subject: [PATCH 7/7] Check scopes without `Mut` under an opt-in rule
+ (immutablepy)
+
+`reassignment-without-mut` checks only a function or module that declares `Mut`. A
+reassignment in any other scope is reported under `reassignment-in-untyped-scope`, off by
+default, so enabling that rule (`--error`, `[tool.ty.rules]`) checks every scope without
+a dedicated option.
+---
+ .../mdtest/mutability_reassignment_untyped.md | 39 +++++++++++++++++++
+ .../src/types/diagnostic.rs                   | 20 +++++++++-
+ .../src/types/infer/builder.rs                | 32 ++++++++-------
+ crates/ty_test/src/db.rs                      |  3 ++
+ 4 files changed, 79 insertions(+), 15 deletions(-)
+ create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability_reassignment_untyped.md
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_reassignment_untyped.md b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment_untyped.md
+new file mode 100644
+index 0000000000..b131f286ec
+--- /dev/null
++++ b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment_untyped.md
+@@ -0,0 +1,39 @@
++# Reassignment in a scope that declares no `Mut`
++
++```toml
++[environment]
++python-version = "3.13"
++
++[rules]
++reassignment-in-untyped-scope = "error"
++```
++
++`reassignment-without-mut` only checks a function or module that declares `Mut` somewhere, so that
++adopting `Mut` in one function does not require it in every other. Enabling
++`reassignment-in-untyped-scope` checks every scope.
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++def untouched():
++    x = 1
++    x = 2  # error: [reassignment-in-untyped-scope]
++
++def opted_in(opt_in: Mut[list[int]]):
++    y = 1
++    y = 2  # error: [reassignment-without-mut]
++
++def declared_mut():
++    z: Mut[int] = 1
++    z = 2
++```
+diff --git a/crates/ty_python_semantic/src/types/diagnostic.rs b/crates/ty_python_semantic/src/types/diagnostic.rs
+index 7a2365f1d7..81a8f64490 100644
+--- a/crates/ty_python_semantic/src/types/diagnostic.rs
++++ b/crates/ty_python_semantic/src/types/diagnostic.rs
+@@ -12,7 +12,7 @@ use super::{
+ use crate::dependency::is_direct_dependency;
+ use crate::diagnostic::{did_you_mean, format_enumeration};
+ use crate::importer::{ImportAction, ImportRequest, MembersInScope};
+-use crate::lint::{Level, LintRegistryBuilder, LintStatus};
++use crate::lint::{Level, LintMetadata, LintRegistryBuilder, LintStatus};
+ use crate::place::{DefinedPlace, Place, imported_symbol, place_from_bindings};
+ use crate::suppression::FileSuppressionId;
+ use crate::types::abstract_methods::AbstractMethods;
+@@ -101,6 +101,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
+     registry.register_lint(&INVALID_ASSIGNMENT);
+     registry.register_lint(&MUTABILITY_REQUIRED);
+     registry.register_lint(&REASSIGNMENT_WITHOUT_MUT);
++    registry.register_lint(&REASSIGNMENT_IN_UNTYPED_SCOPE);
+     registry.register_lint(&UNSOUND_ASSIGNMENT);
+     registry.register_lint(&INVALID_AWAIT);
+     registry.register_lint(&INVALID_BASE);
+@@ -528,6 +529,20 @@ declare_lint! {
+     }
+ }
+ 
++declare_lint! {
++    /// Detects reassignment of a name that is not declared `Mut`, in a function or module that
++    /// declares no `Mut` of its own.
++    ///
++    /// `reassignment-without-mut` checks only scopes that opt in by declaring `Mut`, so that
++    /// adopting `Mut` in one function does not require it in every other. Enabling this rule
++    /// checks every scope.
++    pub(crate) static REASSIGNMENT_IN_UNTYPED_SCOPE = {
++        summary: "detects reassignment of a name that is not declared `Mut`, in a scope with no `Mut`",
++        status: LintStatus::stable("0.0.85"),
++        default_level: Level::Ignore,
++    }
++}
++
+ declare_lint! {
+     #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
+     pub(crate) static UNSOUND_ASSIGNMENT = {
+@@ -2349,10 +2364,11 @@ pub(super) fn report_mutability_required(
+ 
+ pub(super) fn report_reassignment_without_mut(
+     context: &InferContext,
++    lint: &'static LintMetadata,
+     range: TextRange,
+     name: &str,
+ ) {
+-    if let Some(builder) = context.report_lint(&REASSIGNMENT_WITHOUT_MUT, range) {
++    if let Some(builder) = context.report_lint(lint, range) {
+         let mut diagnostic = builder.into_diagnostic(format_args!(
+             "Cannot reassign `{name}`, which is not declared `Mut`"
+         ));
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index fdd5876ade..f2002de948 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -71,10 +71,10 @@ use crate::types::diagnostic::{
+     INVALID_ENUM_MEMBER_ANNOTATION, INVALID_LEGACY_TYPE_VARIABLE, INVALID_NEWTYPE,
+     INVALID_PARAMSPEC, INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_BOUND,
+     INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT, MISMATCHED_SENTINEL_NAME,
+-    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, REASSIGNMENT_WITHOUT_MUT,
+-    UNRESOLVED_ATTRIBUTE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
+-    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, autofix_with_notimplementederror,
+-    hint_if_stdlib_attribute_exists_on_other_versions,
++    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, REASSIGNMENT_IN_UNTYPED_SCOPE,
++    REASSIGNMENT_WITHOUT_MUT, UNRESOLVED_ATTRIBUTE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE,
++    UNSOUND_ASSIGNMENT, UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind,
++    autofix_with_notimplementederror, hint_if_stdlib_attribute_exists_on_other_versions,
+     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
+     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
+     report_cannot_pop_required_field_on_typed_dict, report_dynamic_function_decorator_return,
+@@ -1974,7 +1974,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+     ///
+     /// The first assignment is free, as is each branch of an `if` and each iteration of a loop
+     /// body, since no earlier binding reaches them. Names from enclosing scopes
+-    /// (`global`/`nonlocal`) are not checked. Scopes that declare no `Mut` are skipped; see
++    /// (`global`/`nonlocal`) are not checked. A scope that declares no `Mut` reports under
++    /// `reassignment-in-untyped-scope` (off by default) instead; see
+     /// `mutability::scope_declares_mut`.
+     fn check_reassignment_without_mut(&self, binding: &AddBinding<'db, '_>) {
+         let db = self.db();
+@@ -1987,7 +1988,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         };
+         if !binding.is_local
+             || !mutability::is_value_binding(db, definition)
+-            || !self.context.is_lint_enabled(&REASSIGNMENT_WITHOUT_MUT)
++            || !(self.context.is_lint_enabled(&REASSIGNMENT_WITHOUT_MUT)
++                || self.context.is_lint_enabled(&REASSIGNMENT_IN_UNTYPED_SCOPE))
+             || !self.mutability_checks_enabled()
+             || binding
+                 .declared_ty
+@@ -2014,17 +2016,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         {
+             gating_scope = parent;
+         }
+-        if mutability::scope_declares_mut(
++        let lint = if mutability::scope_declares_mut(
+             db,
+             env,
+             gating_scope.to_scope_id(db, self.program_file()),
+         ) {
+-            report_reassignment_without_mut(
+-                &self.context,
+-                binding.node.range(),
+-                symbol.name().as_str(),
+-            );
+-        }
++            &REASSIGNMENT_WITHOUT_MUT
++        } else {
++            &REASSIGNMENT_IN_UNTYPED_SCOPE
++        };
++        report_reassignment_without_mut(
++            &self.context,
++            lint,
++            binding.node.range(),
++            symbol.name().as_str(),
++        );
+     }
+ 
+     /// Checks an assigned value against its target's declared type and reports any mismatch.
+diff --git a/crates/ty_test/src/db.rs b/crates/ty_test/src/db.rs
+index 62d9b865fc..e38052f09d 100644
+--- a/crates/ty_test/src/db.rs
++++ b/crates/ty_test/src/db.rs
+@@ -364,6 +364,9 @@ fn mdtest_rule_selection(rules: Option<&Rules>, required_rule: Option<&str>) ->
+         "unsound-return-statement",
+         "unsound-yield",
+         "redundant-condition-strict",
++        // `reassignment-in-untyped-scope` is opt-in for users, and would otherwise fire in every
++        // mdtest that reassigns a name in a scope with no `Mut`.
++        "reassignment-in-untyped-scope",
+     ];
+ 
+     let registry = default_lint_registry();
+-- 
+2.56.0
+

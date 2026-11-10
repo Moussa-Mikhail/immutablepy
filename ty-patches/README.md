@@ -29,6 +29,9 @@ merge or rebase; they aren't versioned, so install them per machine. Otherwise, 
 | 0003 writes through a `Mut` owner are checked as for a plain owner | immutablepy-specific | not applicable |
 | 0004 immutable values and `for`/`with` targets satisfy `Mut` positions | immutablepy-specific | not applicable |
 | 0005 fresh values are typed `Mut` where `Mut` is requested | immutablepy-specific | not applicable |
+| 0006 reassigning a name that already holds a value requires `Mut` | immutablepy-specific | not applicable |
+| 0007 opt-in `reassignment-in-untyped-scope` rule for scopes with no `Mut` | immutablepy-specific | not applicable |
+| 0008 `xs[i] = v` calls `__setitem__` on the whole `Mut` receiver | bug fix; drop when upstream fixes subscript assignment on intersections | no PR of ours; a ty developer's PR was closed unmerged |
 
 Rejected upstream, don't re-add: requiring every declaring element of an intersection to accept an
 attribute write (astral-sh/ruff#29804, astral-sh/ty#4862). `A & B <: A` must accept writes valid for

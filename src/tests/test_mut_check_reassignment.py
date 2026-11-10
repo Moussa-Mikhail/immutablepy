@@ -1,4 +1,4 @@
-"""`mut_check._reassignment` must catch reassigning a plain (non-`Mut`) local.
+"""the `reassignment-without-mut` rule must catch reassigning a plain (non-`Mut`) local.
 
 `ty` has no notion of this at all -- confirmed directly, none of the
 "without_mut" fixtures below produce anything from `ty` itself. These
@@ -6,9 +6,7 @@ diagnostics come entirely from `mut_check`'s own custom check, the first
 piece of the not-yet-built custom pass (per CLAUDE.md's "Open" items).
 """
 
-from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
-
-from mut_check import check
+from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 LOOP_VAR_WITHOUT_MUT = FIXTURES_DIR / "mut_check_reassignment_loop_var_without_mut.py"
 LOOP_VAR_WITH_MUT = FIXTURES_DIR / "mut_check_reassignment_loop_var_with_mut.py"

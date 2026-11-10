@@ -3,12 +3,10 @@
 `ty` itself has no equivalent -- confirmed directly (`ty check --help`
 exposes no strict/untyped-body flag at all, gradual typing is unconditional
 there). This is `mut_check`'s own knob, and only governs its own custom
-pass (`_reassignment`), per `mut_check.check`'s docstring.
+pass (the `reassignment-without-mut` rule), per `mut_check.check`'s docstring.
 """
 
-from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
-
-from mut_check import check
+from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 NO_MUT_IN_SCOPE = FIXTURES_DIR / "mut_check_untyped_ratchet_no_mut_in_scope.py"
 FULLY_UNTYPED = FIXTURES_DIR / "mut_check_untyped_fully_untyped_module.py"
@@ -16,6 +14,7 @@ IGNORED_ANNASSIGN_ONLY = FIXTURES_DIR / "mut_check_untyped_ignored_annassign_onl
 IGNORED_PARAMETER_ONLY = FIXTURES_DIR / "mut_check_untyped_ignored_parameter_only.py"
 
 CODE = "reassignment-without-mut"
+UNTYPED_CODE = "reassignment-in-untyped-scope"
 
 
 def test_permissive_is_the_default_and_skips_a_scope_with_no_mut() -> None:
@@ -34,7 +33,7 @@ def test_strict_disables_the_ratchet_and_flags_the_scope() -> None:
     diagnostics = check(NO_MUT_IN_SCOPE, untyped="strict")
 
     assert not is_clean(diagnostics)
-    assert any(d.code == CODE for d in diagnostics)
+    assert any(d.code == UNTYPED_CODE for d in diagnostics)
 
 
 def test_permissive_skips_a_fully_untyped_module() -> None:
@@ -56,7 +55,7 @@ def test_strict_flags_the_fully_untyped_module_too() -> None:
     diagnostics = check(FULLY_UNTYPED, untyped="strict")
 
     assert not is_clean(diagnostics)
-    assert any(d.code == CODE for d in diagnostics)
+    assert any(d.code == UNTYPED_CODE for d in diagnostics)
 
 
 def test_ignored_keeps_a_file_whose_only_annotation_is_an_annassign() -> None:

@@ -200,9 +200,9 @@ augmented assignment is not covered.
 parameter, where it means "permission to mutate". Revisit if that reads confusingly.
 
 **Follow-ups.** Constructor writes and attribute writes (`o.field = v`, also augmented)
-were open here; both are done in the fork rather than by extending `_reassignment` as first
-proposed (a syntax-only pass can't see an owner's type). Subscript writes through a field
-(`self.memo[key] = 1`) still hit the open `ty` subscript-assignment bug.
+were open here; both are done in the fork rather than by extending the Python reassignment pass
+as first proposed (a syntax-only pass can't see an owner's type). Subscript writes through a field
+(`self.memo[key] = 1`) work through patch 0008, which fixes the `ty` subscript-assignment bug.
 
 ## Open design: field-permission default for `Mutable*` fields, gated by read attenuation
 
@@ -269,11 +269,11 @@ end — `ty` CLI output + text parsing, vs. `ty` LSP (`didOpen`/`didChange` +
 diagnostic payload is unformatted plain text with no equivalent to the CLI's
 human-oriented rendering (colored output, gutter/pointer layout, `└──` diagnostic
 trees); using it would have meant reimplementing `ty`'s own formatting code, which was
-rejected as unnecessary work for no functional gain. `mut_check._ty.run` instead shells
-out to `ty check --color=always` and parses its rendered stdout directly (regex over
-`error[code]:` headers and `--> file:line:col` locations in `mut_check._ty._parse`), so
-`immut check`'s output is `ty check`'s output, verbatim, with only bad diagnostics
-filtered out — no reformatting step of its own to keep in sync with `ty`'s.
+rejected as unnecessary work for no functional gain. `immut check` instead runs `ty check`
+and passes its output and exit status through unchanged. It once parsed the rendered stdout
+(regex over `error[code]:` headers and `--> file:line:col` locations) to filter
+diagnostics; with every rule in the fork that is gone from the tool, and only the test
+helper `tests/_checkers.py` still parses it, to get structured diagnostics.
 
 This choice is scoped to today's CLI tool, which wants `ty`'s own human-rendered
 output verbatim. A possible future IDE plugin (far off, not yet designed) wouldn't
@@ -421,9 +421,8 @@ vendored `list` stub does), `-> Mut[X]` and immutable types keep a `Mut` target 
 inference from bodies" and needs no filter change; `ty` words the error "Augmented
 assignment produces a value of type `X`". Pinned by `mut_check_filter_augmented_*`.
 
-The custom pass owns what isn't a type question: `mut_check._reassignment`, plain-local/parameter
-reassignment without `Mut` — see "Locals require `Mut` for reassignment" below. Attribute and
-constructor writes moved into the `ty` fork.
+There is no custom pass any more: reassignment without `Mut` — see "Locals require `Mut` for
+reassignment" below — attribute writes and constructor writes all live in the `ty` fork.
 
 ## Syntax and ergonomics
 
@@ -433,33 +432,48 @@ Unannotated local `T` is read-only — reassignment is an error, same as for fie
 `Mut[T]` on an immutable type (e.g. `Mut[int]`) means the *binding* can be reassigned,
 since there's nothing else to mutate.
 
-**Enforced by `mut_check._reassignment`** (`ty` has no notion of this at all — confirmed
-directly, it reports nothing for `for i in range(5): i += 1` with no `Mut` anywhere).
-Applies to locals and parameters, `ast.Name` targets only (attribute writes are a
-separate rule, enforced in the `ty` fork — a write requires `Mut` on the owner). A local's first
-real assignment is always free, establishing it as non-`Mut` by default unless already
-declared otherwise; every assignment after that (plain or augmented — augmented always
-presupposes an existing value) needs `Mut`. Parameters have no free first assignment,
-since the call itself already bound them. `for`/`with`/unpacking target bindings
-establish/preserve status but are never themselves a violation, matching how the
-patched `ty` accepts those bindings — only a
-*subsequent* reassignment inside the body is checked. A bare `AnnAssign` (`x: T`, no
-value) sets permission only, not boundness — conflating the two was a real bug caught
-while building this (`b: list[int]` followed by unpacking into `b` looked like a second
-assignment). Scoping (function/lambda/class/comprehension) matches real Python rules;
-`global`/`nonlocal` aren't modeled, so an unmodeled name is never flagged (false
-negatives preferred over false positives for a first pass).
+**Enforced in the `ty` fork** (patch 0006, lint `reassignment-without-mut`). Stock `ty` has no
+notion of this: it reports nothing for `for i in range(5): i += 1` with no `Mut` anywhere.
+It was first a Python AST pass (`mut_check._reassignment`) that walked statements in source
+order with its own scope stack; the fork reuses the reachability analysis behind `ty`'s
+`Final` reassignment check instead. Applies to locals and parameters, name targets only
+(attribute writes are a separate rule — a write requires `Mut` on the owner). A binding is a
+reassignment when an earlier value binding (assignment, augmented assignment, `for`/`with`
+target, unpacking, parameter) *reaches* it and the name's declared type at that point does
+not carry `MutMarker`. So the first assignment is free, parameters have none (the call bound
+them), and `for`/`with`/unpacking bindings are first assignments too. A bare declaration
+(`x: T`, no value) is not a binding, so `b: list[int]` followed by unpacking into `b` is
+still a first assignment. `global`/`nonlocal` names are not checked (false negatives
+preferred over false positives).
 
-**Known limitation: `*args`/`**kwargs` can never be reassigned.** `_param_scope` hardcodes
-both as non-`Mut`. There's no parameter-level spelling that could change that: an
+*Differences from the AST pass, all toward fewer false positives:* each arm of an `if`/`else`
+and each loop body's own first assignment are free (the AST pass was source-order, so the
+`else` arm counted as a second assignment); `Mut` is recognised by type, so an alias of
+`Mut[...]` works; and a `Mut` declaration in code `ty` considers unreachable (an `except`
+handler whose `try` body cannot raise) does not opt a scope in.
+
+*Gating (incremental adoption).* A function or module is checked only if it declares `Mut`
+somewhere: a `Mut` parameter or variable of its own, found among its reachable declarations
+(not those live at the end of the scope, which a trailing `return` empties). Class bodies and
+comprehensions are gated by the function or module around them. A reassignment in a scope
+that declares none is reported under `reassignment-in-untyped-scope` (patch 0007), off by
+default; enabling it is what `--untyped=strict` does. Both are ordinary `ty` rules, so
+`--error`/`--ignore` and `[tool.ty.rules]` configure them with no dedicated option.
+
+**Known limitation: `*args`/`**kwargs` can never be reassigned.** Their declared type is
+never `Mut`. There's no parameter-level spelling that could change that: an
 annotation on a vararg describes each *element*, not the binding (`*args: Mut[list[int]]`
 is `tuple[Mut[list[int]], ...]` per `ty`, with `args` itself still read-only). The only
 opt-in is redeclaring the name in the body (`args: Mut[tuple[int, ...]] = args`) --
-`mut_check` and `ty` both accept that, but mypy rejects it (`no-redef`) and pyright
+`ty` accepts that, but mypy rejects it (`no-redef`) and pyright
 rejects it (`reportRedeclaration`), which breaks the "other checkers see plain code"
 goal. Not weighed when first written (it hadn't come up), and rare enough in practice
 that it's accepted as-is; revisit only if someone actually needs to reassign a vararg.
 Pinned by `test_varargs_try_body_and_post_lambda_reassignment_are_each_flagged`.
+
+**Known limitation: `Mut[Literal[...]]` is `Never`.** A literal type is disjoint from
+`MutMarker`, so `Mut` of a `Literal` union (such as a `Literal["a", "b"]` alias) intersects to
+`Never` and accepts nothing. Declare such a variable without reassigning it instead.
 
 ### Immutable types always satisfy `Mut[T]`
 
@@ -782,15 +796,18 @@ alias, plain `ty check`) and `test_ty_still_rejects_self_in_intersection_on_mut_
 
 ## Open `ty` bug: subscript syntax doesn't honor `Mut[S]` on `__getitem__`/`__setitem__`
 
-**Status (2026-09-25):** still open. A `ty` developer is reportedly already working on
-a fix (relayed second-hand; no issue or PR link recorded here), and it looks more
-involved than the `Self` bug above -- so nothing to do on this side but wait for a
-release and then re-run `test_ty_still_rejects_subscript_assignment_on_mut_receiver`.
-Still reproduces on `ty` 0.0.84 with a minimal, project-free repro (an `Intersection`
-receiver with an explicit `self: Intersection[Box[T], Marker]` `__setitem__`, called
-via `b[0] = 1`, rejected while `b.__setitem__(0, 1)` is accepted). When it does get
-fixed, re-verify all three cases from the reverted-exemption trail below -- not just the
-one in the pin test -- before reintroducing any `mut_check`-layer handling.
+**Status (2026-11-09):** worked around in the fork by patch 0008; the bug is still open upstream.
+`validate_subscript_assignment_impl` split an intersection into its positive members and tried
+each alone, so `list[int] & MutMarker` never reached a `self: Mut[S]` `__setitem__` as a whole.
+The patch skips that split for an intersection that carries the marker, so the generic path
+calls `__setitem__` on the whole receiver. `xs[0] = 1` on `Mut[list[int]]` is accepted; the same
+write on a plain `list[int]` and a wrong value type on a `Mut` receiver are still rejected (the
+mdtest `mutability_subscript.md` pins all three, and fails without the patch). The reverted
+`mut_check`-layer suppression below was unsound because `ty` never validated the value; with
+the whole-receiver call it does. Drop the patch when upstream fixes this. A `ty` developer's
+earlier PR was closed unmerged; nothing of ours is filed.
+
+The trail below is the investigation that preceded the patch.
 
 **Likely mechanism (read from `ty`'s source at `85d0b3f`; not instrumented or
 confirmed by a build, unlike the `Self` bug above -- treat as a well-supported
@@ -877,15 +894,14 @@ no equivalent concept at all (confirmed: `ty check --help` exposes no
 strict/untyped-body flag; its gradual typing is unconditional, with no config knob to
 change it).
 
-For the only custom pass that exists today (`_reassignment`), `"ignored"` and
-`"permissive"` report identically for a file with zero annotations anywhere: zero
-annotations trivially means zero `Mut` annotations, so the per-scope gate already
-empties it out on its own. The two modes only diverge in whether the file's AST is
-walked at all, not in what's reported — a real distinction once a future custom pass
-exists whose behavior differs for "typed but `Mut`-less" vs. "no types at all" (e.g. an
-attribute-write check might reasonably still want to inspect a typed-but-`Mut`-less
-class even where `"permissive"` would otherwise skip it).
+`"ignored"` and `"permissive"` report identically for a file with zero annotations anywhere:
+zero annotations trivially means zero `Mut` annotations, so the per-scope gate already
+empties it out on its own. When the check was a Python pass they differed only in whether
+the file's AST was walked at all; in the fork they are the same setting, and `"ignored"` is
+kept as an accepted spelling.
 
-Config-file support (`../pyproject.toml`/`ty.toml`-style) is deliberately deferred until
-the CLI flag's shape has proven itself, even though `ty` itself reads config from
-exactly that kind of file.
+The knob is now a rule level rather than an option: `strict` is `reassignment-in-untyped-scope`
+turned on (see "Locals require `Mut` for reassignment"), which is why `ty`'s own
+`[tool.ty.rules]` and `--error` configure it without any new option or plumbing in `ty`'s
+settings. Reading a user's config file is still open: the wrapper runs `ty` against its own
+project, so that file is not consulted.

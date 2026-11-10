@@ -18,9 +18,7 @@ mutating members in its own definition, which also includes structural
 types like `Sequence`/`Mapping` (but not their `Mutable*` counterparts).
 """
 
-from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
-
-from mut_check import check
+from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 ALIASED_ASSIGNMENT_INT = FIXTURES_DIR / "mut_check_immutable_aliased_assignment_int.py"
 ALIASED_ASSIGNMENT_STR = FIXTURES_DIR / "mut_check_immutable_aliased_assignment_str.py"

@@ -31,9 +31,10 @@ re-litigate something already settled.
 Unannotated local `T` is read-only; reassignment (plain or augmented) requires `Mut[T]`
 on the declaration. A local's *first* real assignment is always free. Parameters have
 no free first assignment. `for`/`with`/unpacking target bindings establish/preserve
-status but a subsequent reassignment inside the body is checked. Enforced by
-`mut_check._reassignment`, `ast.Name` targets only — attribute writes are a separate
-rule, enforced in the patched `ty` (`mutability-required`: a write requires `Mut` on the owner).
+status but a subsequent reassignment inside the body is checked. Enforced in the patched
+`ty` (`reassignment-without-mut`), name targets only — attribute writes are a separate rule
+(`mutability-required`: a write requires `Mut` on the owner). "Already holds a value" follows
+control flow: each arm of an `if` and each loop body's own first assignment are free.
 
 ### Immutable types always satisfy `Mut[T]`
 Any value of an immutable type — `int`, `str`, `bytes`, `float`, `bool`, `complex`,
@@ -72,7 +73,7 @@ produces immutable bindings by default.
 ### Comprehensions are exempt
 Comprehension variables are scoped to the comprehension — no annotation can reach them.
 Mutation permission for a comprehension's iteration variable is derived from the source
-iterable's element type by the custom AST pass, not from an annotation on the variable.
+iterable's element type, not from an annotation on the variable.
 
 ### Container content mutability is compositional
 `Mut[list[User]]` (can restructure the list, can't mutate elements) and
@@ -117,8 +118,8 @@ unanalyzed third-party/untyped code.
 - Enforcement lives in the patched `ty`: its native `Mut[T] <: T` checking, attribute writes
   requiring a `Mut` owner, an implicit `Mut` `self` in initializers, and immutable values,
   fresh values (displays, comprehensions, class instantiation) and pre-declared `for`/`with`
-  targets satisfying `Mut` positions. The one custom pass, `mut_check._reassignment`, owns
-  local/parameter reassignment; `mut_check._ty` runs the binary.
+  targets satisfying `Mut` positions; reassignment of a name without `Mut`. `immut check`
+  runs that binary and shows its output unchanged (`mut_check._ty` builds the command).
 - Stdlib/third-party support: only genuinely mutable stdlib types (`list`, `dict`,
   `set`, `bytearray`, ...) need stubbing, via a vendored `stubs/typeshed` fork pointed
   to by `ty.toml`'s `typeshed` setting (replaces `ty`'s embedded default entirely, not
@@ -131,25 +132,26 @@ strict static guarantees — stricter than most Python developers will tolerate.
 ## Incremental adoption
 
 Mypy-style scope-level opt-in: a function/file/module with zero `Mut` annotations is
-skipped entirely by the checker; any `Mut` annotation makes the scope fully checked.
+skipped by the reassignment check; any `Mut` annotation makes the scope fully checked.
 Adding `Mut` to one function doesn't require adding it to every other function
 touching the same values. Each function/lambda/module scope is gated independently.
 `ClassDef` and comprehension scopes are not gated by this ratchet.
 
 ## Untyped-code handling
 
-Three-mode knob on `mut_check`'s custom passes only (`ty` itself has no equivalent),
-default `"permissive"`:
-- **`permissive`** (default): the incremental-adoption ratchet above.
-- **`strict`**: ratchet disabled — every scope checked regardless of annotations.
-- **`ignored`**: file-level cut — a file with zero type annotations of any kind is
-  never parsed for a custom pass at all.
+Three-mode knob on the reassignment check, default `"permissive"`:
+- **`permissive`** (default): the incremental-adoption ratchet above
+  (`reassignment-without-mut`, checking scopes that declare `Mut`).
+- **`strict`**: ratchet disabled — every scope checked regardless of annotations. This
+  enables the fork's `reassignment-in-untyped-scope` rule, off by default.
+- **`ignored`**: same diagnostics as `permissive` (a file with no annotations has no `Mut`
+  to opt a scope in).
 
-CLI-only today: `immut check --untyped=<mode>`. No config-file support yet
-(deliberately deferred).
+CLI-only today: `immut check --untyped=<mode>`. The wrapper runs `ty` against its own
+project, so a user's `[tool.ty.rules]` is not read yet.
 
 ## Open
 
 - Stdlib stubs: scope and initial coverage not yet determined.
-- Untyped-code handling config file: `pyproject.toml`/`ty.toml`-style support for the
-  `untyped` mode, on top of today's CLI-only flag.
+- User configuration: the wrapper runs `ty` against its own project (`_ty_project`), so a
+  user's `[tool.ty]` settings, including `untyped` as a rule level, are not read.

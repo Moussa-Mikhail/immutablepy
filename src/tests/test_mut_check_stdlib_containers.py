@@ -13,9 +13,7 @@ failing to substitute) the `Mut[S]`/bound-`TypeVar` pattern throughout those
 stubs works around.
 """
 
-from _checkers import FIXTURES_DIR, diagnostics_text, is_clean
-
-from mut_check import check
+from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 CONTAINER_MUTATION_OK = FIXTURES_DIR / "mut_check_stdlib_container_mutation_ok.py"
 CONTAINER_MUTATION_BAD = FIXTURES_DIR / "mut_check_stdlib_container_mutation_bad.py"

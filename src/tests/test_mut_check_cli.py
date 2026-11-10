@@ -41,7 +41,7 @@ def test_unknown_subcommand_prints_usage_and_fails() -> None:
 
 
 def test_untyped_flag_defaults_to_permissive() -> None:
-    """A scope with no `Mut` is skipped by default -- see `mut_check._reassignment`'s docstring."""
+    """A scope with no `Mut` is skipped by default -- see the `reassignment-in-untyped-scope` rule."""
     result = run_cli("check", str(NO_MUT_IN_SCOPE))
 
     assert result.returncode == 0
@@ -52,7 +52,7 @@ def test_untyped_strict_flag_disables_the_ratchet() -> None:
     result = run_cli("check", "--untyped=strict", str(NO_MUT_IN_SCOPE))
 
     assert result.returncode != 0
-    assert "reassignment-without-mut" in result.stdout
+    assert "reassignment-in-untyped-scope" in result.stdout
 
 
 def test_untyped_invalid_value_prints_usage_and_fails() -> None:
