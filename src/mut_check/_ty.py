@@ -48,7 +48,7 @@ def _build_fork(reason: str) -> None:
         raise FileNotFoundError(msg)
 
 
-def _launcher() -> list[str]:
+def _launcher() -> str:
     """
     Pick the patched `ty`: `IMMUT_TY`, else `ty-patches/build.sh`'s output, building it if absent or stale.
 
@@ -57,14 +57,14 @@ def _launcher() -> list[str]:
     """
     override = os.environ.get("IMMUT_TY")
     if override is not None:
-        return [override]
+        return override
     if _BUILD_SCRIPT.is_file():
         if not _FORK_BINARY.is_file():
             _build_fork("patched ty not found")
         elif not _fork_is_current():
             _build_fork("patched ty is older than ty-patches/")
     if _FORK_BINARY.is_file():
-        return [str(_FORK_BINARY)]
+        return str(_FORK_BINARY)
     msg = f"patched ty not found at {_FORK_BINARY}; build it with ty-patches/build.sh or set IMMUT_TY"
     raise FileNotFoundError(msg)
 
@@ -78,7 +78,7 @@ def command(paths: Sequence[str | Path], *, check_untyped_scopes: bool = False) 
     """
     rule_args = ["--error", "reassignment-in-untyped-scope"] if check_untyped_scopes else []
     return [
-        *_launcher(),
+        _launcher(),
         "check",
         "--project",
         str(_TY_PROJECT_DIR),
