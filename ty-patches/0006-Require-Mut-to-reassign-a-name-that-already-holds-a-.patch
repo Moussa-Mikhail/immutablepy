@@ -1,7 +1,7 @@
-From 1bd622061799265f46f77b371209a5316c32109b Mon Sep 17 00:00:00 2001
+From 072a1e411519454a139e9a6d4ecdbc367416d713 Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Sun, 8 Nov 2026 18:50:43 -0600
-Subject: [PATCH 6/7] Require `Mut` to reassign a name that already holds a
+Subject: [PATCH 06/11] Require `Mut` to reassign a name that already holds a
  value (immutablepy)
 
 A local or parameter that an earlier binding reaches can be assigned again only if its
@@ -14,10 +14,10 @@ checking.
 ---
  .../mdtest/mutability_reassignment.md         | 274 ++++++++++++++++++
  .../src/types/diagnostic.rs                   |  25 ++
- .../src/types/infer/builder.rs                |  72 ++++-
+ .../src/types/infer/builder.rs                |  69 ++++-
  .../infer/builder/attribute_assignment.rs     |   2 +-
  .../src/types/mutability.rs                   |  43 ++-
- 5 files changed, 407 insertions(+), 9 deletions(-)
+ 5 files changed, 406 insertions(+), 7 deletions(-)
  create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
 
 diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
@@ -301,10 +301,10 @@ index 0000000000..88cb4a9515
 +    return x
 +```
 diff --git a/crates/ty_python_semantic/src/types/diagnostic.rs b/crates/ty_python_semantic/src/types/diagnostic.rs
-index 2ccbd12156..7a2365f1d7 100644
+index 40e70ad7eb..ba739b7032 100644
 --- a/crates/ty_python_semantic/src/types/diagnostic.rs
 +++ b/crates/ty_python_semantic/src/types/diagnostic.rs
-@@ -100,6 +100,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
+@@ -126,6 +126,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
      registry.register_lint(&UNSOUND_YIELD);
      registry.register_lint(&INVALID_ASSIGNMENT);
      registry.register_lint(&MUTABILITY_REQUIRED);
@@ -312,7 +312,7 @@ index 2ccbd12156..7a2365f1d7 100644
      registry.register_lint(&UNSOUND_ASSIGNMENT);
      registry.register_lint(&INVALID_AWAIT);
      registry.register_lint(&INVALID_BASE);
-@@ -518,6 +519,15 @@ declare_lint! {
+@@ -615,6 +616,15 @@ declare_lint! {
      }
  }
  
@@ -328,7 +328,7 @@ index 2ccbd12156..7a2365f1d7 100644
  declare_lint! {
      #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
      pub(crate) static UNSOUND_ASSIGNMENT = {
-@@ -2337,6 +2347,21 @@ pub(super) fn report_mutability_required(
+@@ -2760,6 +2770,21 @@ pub(super) fn report_mutability_required(
      }
  }
  
@@ -351,23 +351,20 @@ index 2ccbd12156..7a2365f1d7 100644
      context: &InferContext,
      range: TextRange,
 diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
-index 84a0693726..fdd5876ade 100644
+index 36e1e6b56a..25beecaf72 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder.rs
-@@ -71,9 +71,9 @@ use crate::types::diagnostic::{
-     INVALID_ENUM_MEMBER_ANNOTATION, INVALID_LEGACY_TYPE_VARIABLE, INVALID_NEWTYPE,
-     INVALID_PARAMSPEC, INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_BOUND,
-     INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT, MISMATCHED_SENTINEL_NAME,
--    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_ATTRIBUTE,
--    UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD,
--    UNSUPPORTED_OPERATOR, YieldKind, autofix_with_notimplementederror,
+@@ -77,7 +77,8 @@ use crate::types::diagnostic::{
+     INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
+     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
+     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NON_EXHAUSTIVE_MATCH, NOT_CALLABLE,
+-    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL,
 +    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, REASSIGNMENT_WITHOUT_MUT,
-+    UNRESOLVED_ATTRIBUTE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
-+    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, autofix_with_notimplementederror,
++    UNRESOLVED_GLOBAL,
+     UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind,
+     add_mismatched_name_fix, autofix_with_notimplementederror,
      hint_if_stdlib_attribute_exists_on_other_versions,
-     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
-     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
-@@ -86,9 +86,9 @@ use crate::types::diagnostic::{
+@@ -92,9 +93,9 @@ use crate::types::diagnostic::{
      report_match_pattern_against_non_runtime_checkable_protocol,
      report_match_pattern_against_typed_dict, report_mismatched_type_name,
      report_possibly_missing_attribute, report_possibly_unresolved_reference,
@@ -379,8 +376,8 @@ index 84a0693726..fdd5876ade 100644
 +    report_unsupported_augmented_assignment, report_unsupported_comparison,
  };
  use crate::types::dict::dict_literal_key_value_types;
- use crate::types::enums::{enum_ignored_names, is_enum_class_by_inheritance};
-@@ -1969,6 +1969,64 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+ use crate::types::display::scope_name_components;
+@@ -2138,6 +2139,64 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
          self.bindings.insert(definition, inferred_ty);
      }
  
@@ -445,17 +442,17 @@ index 84a0693726..fdd5876ade 100644
      /// Checks an assigned value against its target's declared type and reports any mismatch.
      ///
      /// Returns `true` when the value is assignable, even if the stricter `unsound-assignment`
-@@ -13536,6 +13594,8 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
+@@ -13456,6 +13515,8 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
  
          let mut bound_ty = inferred_ty;
  
 +        builder.check_reassignment_without_mut(&self);
 +
          if self.qualifiers.contains(TypeQualifiers::FINAL) {
-             let mut previous_bindings = use_def.bindings_at_definition(self.binding);
- 
+             let file_scope_id = self.binding.file_scope(db);
+             let use_def = builder.index.use_def_map(db, file_scope_id);
 diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
-index a67752964a..f6ca71c87b 100644
+index fdf2b4e40b..b85a3460f1 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 @@ -29,7 +29,7 @@ use ty_module_resolver::ModuleName;
@@ -531,5 +528,5 @@ index b7442e59f9..924d1b04f7 100644
  pub(super) fn carries_mut_marker<'db>(
      db: &'db dyn Db,
 -- 
-2.56.0
+2.98.0
 

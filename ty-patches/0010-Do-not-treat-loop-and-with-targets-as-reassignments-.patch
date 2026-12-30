@@ -1,0 +1,90 @@
+From c4c89018d60840f952e3df3b7dca688c77392e0d Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Mon, 14 Dec 2026 09:49:39 -0600
+Subject: [PATCH 10/11] Do not treat loop and with targets as reassignments
+ (immutablepy)
+
+---
+ .../mdtest/mutability_reassignment.md         | 29 +++++++++++++++++++
+ .../src/types/infer/builder.rs                |  1 +
+ .../src/types/mutability.rs                   | 12 ++++++++
+ 3 files changed, 42 insertions(+)
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
+index 88cb4a9515..32aa893f89 100644
+--- a/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
++++ b/crates/ty_python_semantic/resources/mdtest/mutability_reassignment.md
+@@ -139,6 +139,35 @@ def f(opt_in: Mut[list[int]], pairs: list[tuple[int, int]]):
+     a = 3  # error: [reassignment-without-mut]
+ ```
+ 
++## Reusing a loop target
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++Each iteration binds its target afresh, so reusing a name as the target of several loops is not a
++reassignment.
++
++```py
++from immutablepy import Mut
++
++def g(opt_in: Mut[list[int]], xs: list[int], pairs: list[tuple[int, str]]):
++    for x in xs:
++        print(x)
++    for x in xs:  # no diagnostic
++        print(x)
++    for a, b in pairs:
++        print(a, b)
++    for a, b in pairs:  # no diagnostic
++        print(a, b)
++```
++
+ ## A declaration alone is not a binding
+ 
+ `immutablepy.pyi`:
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index eb70c9536b..b539355aa4 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -2157,6 +2157,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         };
+         if !binding.is_local
+             || !mutability::is_value_binding(db, definition)
++            || mutability::is_loop_or_with_target(db, definition)
+             || !(self.context.is_lint_enabled(&REASSIGNMENT_WITHOUT_MUT)
+                 || self.context.is_lint_enabled(&REASSIGNMENT_IN_UNTYPED_SCOPE))
+             || binding
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index d04d1d4245..bdc0329add 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -108,6 +108,18 @@ pub(super) fn binds_whole_loop_or_with_target(db: &dyn Db, definition: Definitio
+     }
+ }
+ 
++/// Whether `definition` binds a `for` loop or `with` item target, whole or unpacked.
++///
++/// Each iteration's or context's binding is a fresh event, so reusing a name as a loop target
++/// (`for x in xs: ...` twice in one scope) is not a reassignment. A later plain assignment to the
++/// name, or an assignment to it inside the body, is still checked.
++pub(super) fn is_loop_or_with_target(db: &dyn Db, definition: Definition<'_>) -> bool {
++    matches!(
++        definition.kind(db),
++        DefinitionKind::For(_) | DefinitionKind::WithItem(_)
++    )
++}
++
+ /// Whether a type context asks for a `Mut` value: some member of the annotation carries
+ /// `MutMarker`. A union such as `Mut[X] | None` asks for one, since the value may take the
+ /// `Mut[X]` arm.
+-- 
+2.98.0
+

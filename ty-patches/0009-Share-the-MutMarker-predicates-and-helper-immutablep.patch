@@ -1,0 +1,174 @@
+From d85c43cd0d954fbb89c7b9271140746d89306d5f Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Tue, 10 Nov 2026 20:45:53 -0600
+Subject: [PATCH 09/11] Share the MutMarker predicates and helper (immutablepy)
+
+---
+ .../src/types/infer/builder.rs                | 11 +----
+ .../infer/builder/attribute_assignment.rs     |  4 +-
+ .../src/types/mutability.rs                   | 48 +++++++++----------
+ 3 files changed, 26 insertions(+), 37 deletions(-)
+
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index 58b0d16bb0..eb70c9536b 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -2159,7 +2159,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+             || !mutability::is_value_binding(db, definition)
+             || !(self.context.is_lint_enabled(&REASSIGNMENT_WITHOUT_MUT)
+                 || self.context.is_lint_enabled(&REASSIGNMENT_IN_UNTYPED_SCOPE))
+-            || !self.mutability_checks_enabled()
+             || binding
+                 .declared_ty
+                 .is_some_and(|ty| mutability::carries_mut_marker(db, env, ty))
+@@ -2173,7 +2172,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+                 .definition()
+                 .is_some_and(|previous| mutability::is_value_binding(db, previous))
+         });
+-        if !already_bound {
++        if !already_bound || !self.mutability_checks_enabled() {
+             return;
+         }
+         // Classes and comprehensions are not gated themselves; their enclosing function or module is.
+@@ -7699,13 +7698,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+     fn is_fresh_value(&self, expression: &ast::Expr) -> bool {
+         let db = self.db();
+         match expression {
+-            ast::Expr::List(_)
+-            | ast::Expr::Set(_)
+-            | ast::Expr::Dict(_)
+-            | ast::Expr::ListComp(_)
+-            | ast::Expr::SetComp(_)
+-            | ast::Expr::DictComp(_)
+-            | ast::Expr::Generator(_) => true,
++            _ if is_collection_display(expression) => true,
+             ast::Expr::Call(call) => match self.try_expression_type(&call.func) {
+                 Some(Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)) => true,
+                 // `super().__new__(cls)` and `object.__new__(cls)` allocate the instance.
+diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+index b85a3460f1..27c8403290 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
+@@ -25,13 +25,11 @@ use crate::types::{
+     TypeQualifiers,
+ };
+ use crate::{Db, ProgramEnvironment};
+-use ty_module_resolver::ModuleName;
+ 
+ impl<'db> TypeInferenceBuilder<'db, '_> {
+     /// The owner-capability check only applies where `immutablepy` is importable.
+     pub(super) fn mutability_checks_enabled(&self) -> bool {
+-        ModuleName::new_static("immutablepy")
+-            .is_some_and(|name| self.module_type_from_name(&name).is_some())
++        mutability::mut_marker_instance(self.db(), self.program_environment()).is_some()
+     }
+ 
+     /// Make sure that the attribute assignment `obj.attribute = value` is valid.
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index 924d1b04f7..d04d1d4245 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -21,11 +21,7 @@ const MUT_MARKER_CLASS: &str = "MutMarker";
+ 
+ fn is_mut_marker_class(db: &dyn Db, class: ClassType<'_>) -> bool {
+     class.name(db).as_str() == MUT_MARKER_CLASS
+-        && file_to_module(
+-            db,
+-            class.class_literal(db).program_file(db).resolver_file(db),
+-        )
+-        .is_some_and(|module| module.name(db).as_str() == MUT_MARKER_MODULE)
++        && class_module_name(db, class).as_deref() == Some(MUT_MARKER_MODULE)
+ }
+ 
+ /// Classes whose instances have no mutating operation, as `(module, class)`.
+@@ -33,7 +29,7 @@ fn is_mut_marker_class(db: &dyn Db, class: ClassType<'_>) -> bool {
+ /// For these `Mut[T]` and `T` permit exactly the same operations, so a value of such a type
+ /// satisfies a `Mut[T]` position wherever it came from. The `Mutable*` abstract classes are
+ /// deliberately absent. This is a hand-maintained list, not derived from the classes' members.
+-const IMMUTABLE_CLASSES: [(&str, &str); 20] = [
++const IMMUTABLE_CLASSES: &[(&str, &str)] = &[
+     ("builtins", "int"),
+     ("builtins", "str"),
+     ("builtins", "bytes"),
+@@ -162,13 +158,7 @@ pub(super) fn fresh_value_type<'db>(
+     if fresh.is_dynamic() || carries_mut_marker(db, env, fresh) {
+         return fresh;
+     }
+-    let Some(marker) = mut_marker_instance(db, env) else {
+-        return fresh;
+-    };
+-    IntersectionBuilder::new(db, env)
+-        .add_positive(fresh)
+-        .add_positive(marker)
+-        .build()
++    with_mut_marker(db, env, fresh)
+ }
+ 
+ /// Whether a binding of this kind sets a name's value, as opposed to defining a function, class
+@@ -224,9 +214,7 @@ pub(super) fn carries_mut_marker<'db>(
+             .elements(db)
+             .iter()
+             .all(|member| carries_mut_marker(db, env, *member)),
+-        other => other
+-            .nominal_class(db, env)
+-            .is_some_and(|class| is_mut_marker_class(db, class)),
++        other => is_mut_marker_instance(db, env, other),
+     }
+ }
+ 
+@@ -250,7 +238,10 @@ pub(super) fn write_requires_mut_owner<'db>(
+ }
+ 
+ /// The instance type of `immutablepy.MutMarker`, if `immutablepy` is importable.
+-fn mut_marker_instance<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
++pub(super) fn mut_marker_instance<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++) -> Option<Type<'db>> {
+     let name = ModuleName::new_static(MUT_MARKER_MODULE)?;
+     let module = resolve_module_confident(db, env.resolver_environment(db), &name)?;
+     let file = ProgramFile::new(db, module.file(db)?, env.program(db));
+@@ -274,14 +265,24 @@ pub(super) fn implicit_receiver_type<'db>(
+     name: &str,
+     receiver: Type<'db>,
+ ) -> Type<'db> {
+-    if !INITIALIZERS.contains(&name) {
+-        return receiver;
++    if INITIALIZERS.contains(&name) {
++        with_mut_marker(db, env, receiver)
++    } else {
++        receiver
+     }
++}
++
++/// `ty` intersected with `MutMarker`, or `ty` unchanged when `immutablepy` is not importable.
++fn with_mut_marker<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    ty: Type<'db>,
++) -> Type<'db> {
+     let Some(marker) = mut_marker_instance(db, env) else {
+-        return receiver;
++        return ty;
+     };
+     IntersectionBuilder::new(db, env)
+-        .add_positive(receiver)
++        .add_positive(ty)
+         .add_positive(marker)
+         .build()
+ }
+@@ -299,10 +300,7 @@ pub(super) fn without_mut_marker<'db>(
+     let Type::Intersection(intersection) = owner.resolve_type_alias(db) else {
+         return owner;
+     };
+-    let is_marker = |ty: &Type<'db>| {
+-        ty.nominal_class(db, env)
+-            .is_some_and(|class| is_mut_marker_class(db, class))
+-    };
++    let is_marker = |ty: &Type<'db>| is_mut_marker_instance(db, env, *ty);
+     if !intersection.positive(db).iter().any(is_marker) {
+         return owner;
+     }
+-- 
+2.98.0
+

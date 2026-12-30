@@ -1,0 +1,77 @@
+From 88f50a8eeeac93862d28b06ca262af60e4d998ed Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Tue, 29 Dec 2026 21:45:08 -0600
+Subject: [PATCH 11/11] Port the mutability checks to the ty 1.5.0 internals
+ (immutablepy)
+
+The binding's declared type is now its type context's expected type, a
+type context's kind says whether it was declared, `use_def_map` takes the
+database, and constraint sets are built from the `Construction` builder.
+---
+ .../ty_python_semantic/src/types/infer/builder.rs | 15 ++++++++-------
+ crates/ty_python_semantic/src/types/relation.rs   |  2 +-
+ 2 files changed, 9 insertions(+), 8 deletions(-)
+
+diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
+index b539355aa4..062c713cb9 100644
+--- a/crates/ty_python_semantic/src/types/infer/builder.rs
++++ b/crates/ty_python_semantic/src/types/infer/builder.rs
+@@ -2161,12 +2161,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+             || !(self.context.is_lint_enabled(&REASSIGNMENT_WITHOUT_MUT)
+                 || self.context.is_lint_enabled(&REASSIGNMENT_IN_UNTYPED_SCOPE))
+             || binding
+-                .declared_ty
++                .type_context
++                .expected_type()
+                 .is_some_and(|ty| mutability::carries_mut_marker(db, env, ty))
+         {
+             return;
+         }
+-        let use_def = self.index.use_def_map(file_scope_id);
++        let use_def = self.index.use_def_map(db, file_scope_id);
+         let already_bound = use_def.bindings_at_definition(definition).any(|bindings| {
+             bindings
+                 .binding
+@@ -7520,12 +7521,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+         let db = self.db();
+         let env = self.program_environment();
+         let requests_mut = tcx
+-            .annotation
++            .expected_type()
+             .is_some_and(|annotation| mutability::context_requests_mut(db, env, annotation));
+         // A collection display infers its elements from the context, which a `MutMarker` hides.
+-        let display_tcx = match tcx.annotation {
++        let display_tcx = match tcx.expected_type() {
+             Some(annotation) if requests_mut && is_collection_display(expression) => tcx
+-                .with_annotation(Some(mutability::context_without_mut_marker(
++                .with_expected_type(Some(mutability::context_without_mut_marker(
+                     db, env, annotation,
+                 ))),
+             _ => tcx,
+@@ -7678,8 +7679,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+                 .insert(tcx);
+         }
+ 
+-        if let Some(annotation) = tcx.annotation
+-            && tcx.is_declared()
++        if let Some(annotation) = tcx.expected_type()
++            && matches!(tcx.kind(), TypeContextKind::Expected { prefer: true, .. })
+             && mutability::context_requests_mut(db, env, annotation)
+             && self.is_fresh_value(expression)
+         {
+diff --git a/crates/ty_python_semantic/src/types/relation.rs b/crates/ty_python_semantic/src/types/relation.rs
+index 56907fc215..eecc8c459c 100644
+--- a/crates/ty_python_semantic/src/types/relation.rs
++++ b/crates/ty_python_semantic/src/types/relation.rs
+@@ -2145,7 +2145,7 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
+                     && mutability::is_mut_marker_instance(db, self.env, positive)
+                     && mutability::is_immutable_value_type(db, self.env, source)
+                 {
+-                    return ConstraintSet::from_bool(self.constraints, true);
++                    return ConstraintSet::from_bool(self.constraints.builder, true);
+                 }
+                 let constraint_set = self.check_type_pair(db, source, positive);
+                 if let Some(context) = self.report_context()
+-- 
+2.98.0
+

@@ -1,7 +1,7 @@
-From 92025e6256ed0946820c03a5f55b3c358b665193 Mon Sep 17 00:00:00 2001
+From fb785fea884b19b228c1121d7463f8ba365753c6 Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Wed, 28 Oct 2026 22:47:58 -0500
-Subject: [PATCH 2/3] Treat the receiver of __init__ and __post_init__ as Mut
+Subject: [PATCH 02/11] Treat the receiver of __init__ and __post_init__ as Mut
  (immutablepy)
 
 An initializer builds the object it is given, so its unannotated `self` is
@@ -77,7 +77,7 @@ index fd8ecf7ddb..e0550cc20f 100644
  
  ```py
 diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
-index 3f1fff8cc1..fe6c5377b6 100644
+index df506717e4..4ce2d3eb3e 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 @@ -34,25 +34,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
@@ -115,17 +115,17 @@ index 3f1fff8cc1..fe6c5377b6 100644
                  db,
                  self.program_environment(),
 diff --git a/crates/ty_python_semantic/src/types/infer/builder/function.rs b/crates/ty_python_semantic/src/types/infer/builder/function.rs
-index 9a1ed63ac7..297d90253e 100644
+index 3d78d1db5a..b4d668a066 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder/function.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder/function.rs
-@@ -43,6 +43,7 @@ use crate::{
+@@ -45,6 +45,7 @@ use crate::{
          },
          infer_definition_types,
          list_members::all_members,
 +        mutability,
          relation::TypeRelation,
          signatures::{ReturnCallableTypeVarScope, function_signature_expression_type},
-         tuple::{TupleSpec, TupleSpecBuilder, TupleType},
+         tuple::{TupleSpec, TupleType},
 @@ -1337,7 +1338,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
              MethodReceiverKind::Class => typing_self.map(|typing_self| {
                  SubclassOfType::from(db, env, SubclassOfInner::TypeVar(typing_self))
@@ -207,5 +207,5 @@ index 3fd753b2fb..9f80658338 100644
 +        .build()
 +}
 -- 
-2.56.0
+2.98.0
 

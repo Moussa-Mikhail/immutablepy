@@ -1,7 +1,8 @@
-From d6e8bac28a0d65046c55201c3c12815ba090fb25 Mon Sep 17 00:00:00 2001
+From ff73a525e33100d4323902d13fe083ee1ff88e43 Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Wed, 28 Oct 2026 19:35:30 -0500
-Subject: [PATCH 1/3] Require a `Mut` owner for attribute writes (immutablepy)
+Subject: [PATCH 01/11] Require a `Mut` owner for attribute writes
+ (immutablepy)
 
 `o.f = v` is an error unless `o` carries `immutablepy.MutMarker` or the field
 is itself declared `Mut`. Independent of value assignability. Inert unless
@@ -178,10 +179,10 @@ index 0000000000..fd8ecf7ddb
 +    b.x = 1
 +```
 diff --git a/crates/ty_python_semantic/src/types.rs b/crates/ty_python_semantic/src/types.rs
-index 8dd5d84f97..699bd7f3f8 100644
+index 6435c9c0e4..5f02dcd8f5 100644
 --- a/crates/ty_python_semantic/src/types.rs
 +++ b/crates/ty_python_semantic/src/types.rs
-@@ -162,6 +162,7 @@ mod match_pattern;
+@@ -169,6 +169,7 @@ mod match_pattern;
  mod member;
  mod method;
  mod mro;
@@ -190,10 +191,10 @@ index 8dd5d84f97..699bd7f3f8 100644
  mod newtype;
  mod overrides;
 diff --git a/crates/ty_python_semantic/src/types/diagnostic.rs b/crates/ty_python_semantic/src/types/diagnostic.rs
-index 5dd29c78d8..2ccbd12156 100644
+index 59ddbc02b7..40e70ad7eb 100644
 --- a/crates/ty_python_semantic/src/types/diagnostic.rs
 +++ b/crates/ty_python_semantic/src/types/diagnostic.rs
-@@ -99,6 +99,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
+@@ -125,6 +125,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
      registry.register_lint(&INVALID_YIELD);
      registry.register_lint(&UNSOUND_YIELD);
      registry.register_lint(&INVALID_ASSIGNMENT);
@@ -201,7 +202,7 @@ index 5dd29c78d8..2ccbd12156 100644
      registry.register_lint(&UNSOUND_ASSIGNMENT);
      registry.register_lint(&INVALID_AWAIT);
      registry.register_lint(&INVALID_BASE);
-@@ -508,6 +509,15 @@ declare_lint! {
+@@ -605,6 +606,15 @@ declare_lint! {
      }
  }
  
@@ -217,7 +218,7 @@ index 5dd29c78d8..2ccbd12156 100644
  declare_lint! {
      #[doc = include_str!("../../resources/lint_docs/unsound-assignment.md")]
      pub(crate) static UNSOUND_ASSIGNMENT = {
-@@ -2311,6 +2321,22 @@ pub(super) fn report_unsound_assignment<'db>(
+@@ -2734,6 +2744,22 @@ pub(super) fn report_unsound_assignment<'db>(
      diagnostic.help("Consider using an `assert` to narrow the type before assigning it");
  }
  
@@ -241,13 +242,13 @@ index 5dd29c78d8..2ccbd12156 100644
      context: &InferContext,
      range: TextRange,
 diff --git a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
-index 648db51649..3f1fff8cc1 100644
+index 445476194c..df506717e4 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder/attribute_assignment.rs
 @@ -16,16 +16,43 @@ use crate::types::class::FrozenDataclassDispatch;
  use crate::types::dedicated::pydantic;
  use crate::types::diagnostic::{
-     DEPRECATED, INVALID_ASSIGNMENT, INVALID_ATTRIBUTE_ACCESS, MISSING_SLOT, UNRESOLVED_ATTRIBUTE,
+     DEPRECATED, INVALID_ASSIGNMENT, INVALID_ATTRIBUTE_ACCESS, MISSING_ATTRIBUTE, MISSING_SLOT,
 -    report_bad_dunder_set_call, report_invalid_attribute_assignment,
 +    report_bad_dunder_set_call, report_invalid_attribute_assignment, report_mutability_required,
      report_possibly_missing_attribute,
@@ -379,5 +380,5 @@ index 0000000000..3fd753b2fb
 +    }
 +}
 -- 
-2.56.0
+2.98.0
 

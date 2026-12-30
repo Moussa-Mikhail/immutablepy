@@ -1,7 +1,7 @@
-From 7eae70ed9907b540a1912ae33cbe645250d112e4 Mon Sep 17 00:00:00 2001
+From d79485fbb80f7cb0364ef5bf7899215c0550e95c Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Sun, 8 Nov 2026 18:32:06 -0600
-Subject: [PATCH 5/5] Type fresh values as `Mut` where a `Mut` is requested
+Subject: [PATCH 05/11] Type fresh values as `Mut` where a `Mut` is requested
  (immutablepy)
 
 A collection display, comprehension, generator or class instantiation
@@ -282,10 +282,10 @@ index 0000000000..1da9b297da
 +reveal_type(x)  # revealed: list[int]
 +```
 diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
-index a07e15d54c..84a0693726 100644
+index bde9f51743..36e1e6b56a 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder.rs
-@@ -6825,6 +6825,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+@@ -7454,6 +7454,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
          tcx: TypeContext<'db>,
      ) -> Type<'db> {
          let db = self.db();
@@ -304,7 +304,7 @@ index a07e15d54c..84a0693726 100644
          let ty = match expression {
              ast::Expr::NoneLiteral(ast::ExprNoneLiteral {
                  range: _,
-@@ -6840,17 +6852,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+@@ -7469,17 +7481,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
              ast::Expr::TString(tstring) => self.infer_tstring_expression(tstring),
              ast::Expr::EllipsisLiteral(literal) => self.infer_ellipsis_literal_expression(literal),
              ast::Expr::Tuple(tuple) => self.infer_tuple_expression(tuple, tcx),
@@ -332,8 +332,8 @@ index a07e15d54c..84a0693726 100644
 -            ast::Expr::SetComp(setcomp) => self.infer_set_comprehension_expression(setcomp, tcx),
              ast::Expr::Name(name) => {
                  let ty = self.infer_name_expression(name);
-                 tcx.annotation.map_or(ty, |target| {
-@@ -6930,9 +6946,55 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+                 tcx.expected_type().map_or(ty, |target| {
+@@ -7598,9 +7614,55 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                  .insert(tcx);
          }
  
@@ -389,7 +389,7 @@ index a07e15d54c..84a0693726 100644
      fn specialize_generic_class_from_callable_context(
          &self,
          class: ClassLiteral<'db>,
-@@ -13059,6 +13121,20 @@ enum MatchingArgumentTypeContext<'db> {
+@@ -13006,6 +13068,20 @@ enum MatchingArgumentTypeContext<'db> {
      Many(Vec<Option<ArgumentTypeContext<'db>>>),
  }
  
@@ -490,5 +490,5 @@ index 33c52fc636..b7442e59f9 100644
  pub(super) fn carries_mut_marker<'db>(
      db: &'db dyn Db,
 -- 
-2.56.0
+2.98.0
 

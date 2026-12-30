@@ -1,7 +1,7 @@
-From cdcc9b4fb4a49734570a0041fcaacd952d3d8c7d Mon Sep 17 00:00:00 2001
+From 33ab2e2fb9e8129194a103de5f1394b2f18621f0 Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Sun, 8 Nov 2026 16:52:51 -0600
-Subject: [PATCH 4/4] Accept immutable values and for/with targets at Mut
+Subject: [PATCH 04/11] Accept immutable values and for/with targets at Mut
  positions (immutablepy)
 
 A value of an immutable type (int, str, tuple, Sequence, ...) satisfies the
@@ -155,18 +155,18 @@ index 0000000000..fd66790f27
 +c, d = (1, 2)
 +```
 diff --git a/crates/ty_python_semantic/src/types/infer/builder.rs b/crates/ty_python_semantic/src/types/infer/builder.rs
-index 3fb1e5fa49..a07e15d54c 100644
+index 9afc5887ba..bde9f51743 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder.rs
-@@ -109,6 +109,7 @@ use crate::types::infer::{
+@@ -118,6 +118,7 @@ use crate::types::infer::{
  };
  use crate::types::match_pattern::{ClassPatternPositionalResult, class_pattern_positional_result};
- use crate::types::member::inherited_class_body_declaration;
+ use crate::types::member::{class_body_declaration_from_bases, inherited_class_body_declaration};
 +use crate::types::mutability;
  use crate::types::narrow::NarrowingEvaluatorExtension;
  use crate::types::narrow::pattern_success_types;
  use crate::types::newtype::NewType;
-@@ -1987,7 +1988,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
+@@ -2156,7 +2157,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
          let db = self.db();
          let env = self.program_environment();
  
@@ -287,18 +287,18 @@ index f798bfb52e..33c52fc636 100644
  pub(super) fn carries_mut_marker<'db>(
      db: &'db dyn Db,
 diff --git a/crates/ty_python_semantic/src/types/relation.rs b/crates/ty_python_semantic/src/types/relation.rs
-index 40eeda9d16..1132ea7845 100644
+index e0b15a4aa5..56907fc215 100644
 --- a/crates/ty_python_semantic/src/types/relation.rs
 +++ b/crates/ty_python_semantic/src/types/relation.rs
-@@ -13,6 +13,7 @@ use crate::types::constraints::{
+@@ -17,6 +17,7 @@ use crate::types::constraints::{
  use crate::types::cyclic::{HasIdentity, PairVisitor, TypeIdentity};
  use crate::types::enums::is_single_member_enum;
  use crate::types::function::FunctionDecorators;
 +use crate::types::mutability;
  use crate::types::relation_error::ErrorRelation;
  use crate::types::set_theoretic::RecursivelyDefined;
- use crate::types::signatures::{ParametersKind, SignatureRelationVisitor};
-@@ -1616,6 +1617,13 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
+ use crate::types::signatures::SignatureRelationVisitor;
+@@ -2139,6 +2140,13 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
              .positive(db)
              .iter()
              .when_all(db, self.constraints, |&positive| {
@@ -313,5 +313,5 @@ index 40eeda9d16..1132ea7845 100644
                  if let Some(context) = self.report_context()
                      && constraint_set.is_never_satisfied(db, self.env, self.inferable)
 -- 
-2.56.0
+2.98.0
 

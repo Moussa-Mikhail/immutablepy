@@ -1,7 +1,7 @@
-From ebb1f12758d2a2f7caf52bcb4f274081b342ec8f Mon Sep 17 00:00:00 2001
+From dcdacc60bc63c663afe06b4191a1027de2d780e3 Mon Sep 17 00:00:00 2001
 From: Moussa <moussamikhail56@gmail.com>
 Date: Mon, 9 Nov 2026 19:19:58 -0600
-Subject: [PATCH] Call __setitem__ on a whole Mut receiver instead of its
+Subject: [PATCH 08/11] Call __setitem__ on a whole Mut receiver instead of its
  members (immutablepy)
 
 validate_subscript_assignment_impl split an intersection into its positive
@@ -56,18 +56,18 @@ index 0000000000..75dad971d8
 +    box.__setitem__(0, 1)
 +```
 diff --git a/crates/ty_python_semantic/src/types/infer/builder/subscript.rs b/crates/ty_python_semantic/src/types/infer/builder/subscript.rs
-index fd767aa689..cdbdf5671a 100644
+index 11ddd864c3..f35622a725 100644
 --- a/crates/ty_python_semantic/src/types/infer/builder/subscript.rs
 +++ b/crates/ty_python_semantic/src/types/infer/builder/subscript.rs
-@@ -19,6 +19,7 @@ use crate::types::diagnostic::{
- };
- use crate::types::dict::dict_literal_key_value_types;
+@@ -23,6 +23,7 @@ use crate::types::dict::dict_literal_key_value_types;
  use crate::types::generics::{GenericContext, bind_typevar};
-+use crate::types::mutability;
- use crate::types::infer::builder::annotation_expression::PEP613Policy;
  use crate::types::infer::builder::{ArgExpr, ArgumentsIter, MultiInferenceGuard};
  use crate::types::infer::{InferenceFlags, TypeExpressionFlags};
-@@ -1806,7 +1807,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
++use crate::types::mutability;
+ use crate::types::special_form::AliasSpec;
+ use crate::types::subscript::{
+     LegacyGenericOrigin, SubscriptError, SubscriptErrorKind, SubscriptedType,
+@@ -1887,7 +1888,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                  valid
              }
  
@@ -81,5 +81,5 @@ index fd767aa689..cdbdf5671a 100644
                  let mut infer_rhs_value = MultiInferenceGuard::new(infer_rhs_value);
  
 -- 
-2.56.0
+2.98.0
 
