@@ -8,9 +8,9 @@ what lets `ty` natively enforce `Mut[T] <: T` (a `Mut[T]` value is accepted
 where `T` is expected) while the value still preserves the type through
 generic substitution and inheritance.
 
-The reverse direction — plain `T` rejected where `Mut[T]` is expected because
-it lacks `MutMarker` — is a real `ty` diagnostic that the tool's custom filter
-suppresses, since plain values should satisfy `Mut` positions in this system.
+The reverse direction — plain `T` where `Mut[T]` is expected — is rejected
+because `T` lacks `MutMarker`. The `ty` fork (`ty-patches/`) makes the
+exceptions: immutable values, fresh values and pre-declared `for`/`with` targets.
 """
 
 from collections.abc import Callable

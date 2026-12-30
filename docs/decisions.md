@@ -804,8 +804,10 @@ calls `__setitem__` on the whole receiver. `xs[0] = 1` on `Mut[list[int]]` is ac
 write on a plain `list[int]` and a wrong value type on a `Mut` receiver are still rejected (the
 mdtest `mutability_subscript.md` pins all three, and fails without the patch). The reverted
 `mut_check`-layer suppression below was unsound because `ty` never validated the value; with
-the whole-receiver call it does. Drop the patch when upstream fixes this. A `ty` developer's
-earlier PR was closed unmerged; nothing of ours is filed.
+the whole-receiver call it does. Drop the patch when upstream fixes this. Filed upstream as a
+pair, both open: [ty issue 4752](https://github.com/astral-sh/ty/issues/4752) and
+[ruff PR 29476](https://github.com/astral-sh/ruff/pull/29476). A `ty` developer's earlier PR was
+closed unmerged.
 
 The trail below is the investigation that preceded the patch.
 
