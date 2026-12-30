@@ -152,6 +152,7 @@ project, so a user's `[tool.ty.rules]` is not read yet.
 
 ## Open
 
-- Stdlib stubs: scope and initial coverage not yet determined.
+- Stdlib stubs: scope is the entire stdlib (decided 2026-12-30). Only part is annotated so far
+  (`builtins`, `typing`, `ast`).
 - User configuration: the wrapper runs `ty` against its own project (`_ty_project`), so a
   user's `[tool.ty]` settings, including `untyped` as a rule level, are not read.
