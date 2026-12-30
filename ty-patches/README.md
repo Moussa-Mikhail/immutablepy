@@ -35,6 +35,7 @@ merge or rebase; they aren't versioned, so install them per machine. Otherwise, 
 | 0009 shared `MutMarker` predicates and a `with_mut_marker` helper | immutablepy-specific cleanup | not applicable |
 | 0010 `for`/`with` targets are never reassignments | immutablepy-specific | not applicable |
 | 0011 port to the ty 1.5.0 internals (type context, `use_def_map`, constraint builder) | immutablepy-specific | not applicable |
+| 0012 attributes of a `Mut` owner are `Mut`; `MutMarker` is never disjoint from another type | immutablepy-specific | not applicable |
 
 Rejected upstream, don't re-add: requiring every declaring element of an intersection to accept an
 attribute write (astral-sh/ruff#29804, astral-sh/ty#4862). `A & B <: A` must accept writes valid for

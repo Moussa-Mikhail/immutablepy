@@ -1,10 +1,10 @@
 """Only meaningful under `mut_check`'s private, intersection-based view.
 
-Guards the `MutMarker.__getattr__` union in stubs/internal: if attribute access
-through a `Mut` owner ever collapsed methods to `Never` (a bare `-> MutMarker`
-does, because a bound method and a `MutMarker` instance are disjoint), these
-wrong-argument calls would silently stop being reported. Instance, static and
-class methods each need their own union member to survive.
+Guards the fork's attribute lookup on `Mut` owners: methods are not fields, so if
+it ever added the marker to them, or collapsed them to `Never`, the
+wrong-argument calls below could silently stop being reported.
+
+Covers instance, static and class methods.
 """
 
 from typing import Self

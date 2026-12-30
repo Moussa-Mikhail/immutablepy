@@ -1,9 +1,8 @@
 """Fields inherit mutability from their owner (docs/decisions.md's "Fields inherit
 mutability from the owner").
 
-Implemented in the private `ty` backend, not in a custom pass: `MutMarker`'s
-`__getattr__` (stubs/internal/immutablepy/__init__.pyi) makes `o.field` resolve
-to `declared & MutMarker` through a `Mut` owner and to plain `declared` through a
+Implemented in the `ty` fork (ty-patches/0012): `o.field` resolves to
+`declared & MutMarker` through a `Mut` owner and to plain `declared` through a
 plain one, so `ty`'s native `Mut` checks on the *receiver* of a mutating call do
 the rest. The field itself is declared plain.
 
@@ -12,9 +11,7 @@ through any owner, plain included (interior state like a memo). Initializing it
 with a fresh value is accepted; handing it a plain reference is not.
 
 Attribute *writes* through a plain owner (`p.field = v`) are rejected by the fork's
-`mutability-required` rule (ty-patches/0001), which needs the patched `ty`. Not
-covered: a typo'd attribute name on a `Mut` owner (`__getattr__` makes every name
-resolve; the plain checkers still report it).
+`mutability-required` rule (ty-patches/0001).
 """
 
 from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
@@ -23,6 +20,7 @@ MUT_OWNER_OK = FIXTURES_DIR / "mut_check_field_inherit_mut_owner_ok.py"
 PLAIN_OWNER_BAD = FIXTURES_DIR / "mut_check_field_inherit_plain_owner_bad.py"
 METHOD_CALLS_BAD = FIXTURES_DIR / "mut_check_field_inherit_method_calls_bad.py"
 WRITE_THROUGH_MUT_OWNER_OK = FIXTURES_DIR / "mut_check_field_write_through_mut_owner_ok.py"
+FINAL_TYPES_BAD = FIXTURES_DIR / "mut_check_field_final_types_bad.py"
 HATCH_OK = FIXTURES_DIR / "mut_check_field_hatch_ok.py"
 HATCH_PLAIN_REF_BAD = FIXTURES_DIR / "mut_check_field_hatch_plain_ref_bad.py"
 WRITE_PLAIN_OWNER_BAD = FIXTURES_DIR / "mut_check_field_write_plain_owner_bad.py"
@@ -59,13 +57,23 @@ def test_mutating_a_field_through_a_plain_owner_is_rejected() -> None:
 
 def test_method_calls_through_a_mut_owner_are_still_checked() -> None:
     """Wrong-argument calls through a `Mut` owner are still reported for instance,
-    static and class methods. A `__getattr__` that collapsed methods to `Never`
-    would make all three silently disappear.
+    static and class methods. A lookup that collapsed methods to `Never` would make
+    all three silently disappear.
     """
     diagnostics = check(METHOD_CALLS_BAD)
 
     assert [d.code for d in diagnostics] == [ARGUMENT_CODE] * 3
     assert [d.line for d in diagnostics] == [26, 27, 28]
+
+
+def test_final_types_and_unknown_attributes_are_checked_through_a_mut_owner() -> None:
+    """`bool` is `@final` and `int | None` includes `None`; neither may collapse to
+    `Never`, and a misspelled attribute is reported.
+    """
+    diagnostics = check(FINAL_TYPES_BAD)
+
+    assert [d.code for d in diagnostics] == [ASSIGNMENT_CODE, ASSIGNMENT_CODE, "missing-attribute"]
+    assert [d.line for d in diagnostics] == [16, 17, 18]
 
 
 def test_mut_annotated_field_is_mutable_through_any_owner() -> None:

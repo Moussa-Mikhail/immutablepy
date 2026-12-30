@@ -146,25 +146,18 @@ closes the same leak (`s = o.mutset` where `o` isn't `Mut`): through a read-only
 `o.mutset` is read-only, so there's nothing to leak. It no longer needs piece (2), the
 `Mutable*`-only field-permission default -- every field type behaves the same way.
 
-*How:* no custom pass, no `ty` change. `MutMarker` in `stubs/internal/immutablepy`
-gets `def __getattr__(self, name: str) -> MutMarker | MethodType | FunctionType`.
-`ty` resolves attributes on an intersection through every element, so on
-`T & MutMarker` an attribute is `declared & MutMarker`; on plain `T` it's untouched.
-Tested by `test_mut_check_field_inheritance.py`; confirmed each test fails under the
-stub variants it guards. Findings from getting there:
+*How (revised 2026-12-30, fork patch 0012):* member lookup on an intersection that carries
+`MutMarker` adds the marker to the attribute's type, except for methods, functions, classes and
+dynamic types. `MutMarker` is also never disjoint from another type, so it combines with
+`@final` classes. Tested by `mutability_fields.md` in the fork and
+`test_mut_check_field_inheritance.py`.
 
-- The union is load-bearing. A bound method and a `MutMarker` instance are disjoint,
-  so a bare `-> MutMarker` collapses every method to `Never`, silently disabling call
-  checking on `Mut` receivers (the existing container test caught this). `MethodType`
-  alone keeps instance methods but static/class methods still go to `Never`;
-  `FunctionType` alone breaks instance methods; both are needed. Both are `@final`, so
-  they are disjoint from data attributes and drop out. `Callable[..., object]` fails: it
-  leaves a `& ((...) -> object)` residue on every attribute.
-- A callable-typed field (`cb: Callable[[int], int]`) no longer collapses to `Never`,
-  but its type through a `Mut` owner is a three-branch union. Left as is: rare.
-- Typos: `__getattr__` makes every name resolve on a `Mut` owner, so `u.nmae` raises no
-  `unresolved-attribute` under `immut check`. Accepted -- the user's own checker sees
-  the plain transparent `Mut[T] = T` and still reports it.
+It replaced a stub-only trick, `MutMarker.__getattr__ -> MutMarker | MethodType |
+FunctionType`, which had two faults. It made every name resolve on a `Mut` owner, so typos
+went unreported. And an intersection of `MutMarker` with a `@final` class was `Never`, so
+`bool`, `None` and other `@final` fields (and `Mut[bool]` written directly) silently lost
+type checking.
+
 - Writes were only partly covered at this stage: `ty` checks `o.field = v` against the
   *declared* type, so a plain owner went unreported. The fork's `mutability-required` rule
   now rejects it; for a `Mut`-annotated field the declared type carries the marker, so a
@@ -299,15 +292,15 @@ revised: the private binary is a **patched build of `ty`** (MIT-licensed), and n
 enforcement moves into it rather than into post-hoc filters and syntax-only passes.
 
 **Why.** Reads of `o.field` could be made to inherit `Mut`-ness as a type
-(`MutMarker.__getattr__`), because the marker is positive information that flows down
+(then through `MutMarker.__getattr__`, since replaced by patch 0012), because the marker is positive information that flows down
 the reference chain. A write through a *plain* owner cannot: rejecting it means the
 absence of a capability must mean something, but transparency requires unmarked `T`
 to equal plain `T`, and `ty` deliberately never consults `object.__setattr__`
 (`MRO_NO_OBJECT_FALLBACK`). So write enforcement is a use-site rule, and only a
 checker that knows every receiver's type can apply it exactly (chains like
 `a.b.c = v`, returns, calls). The custom pass sees syntax only. Owning `ty` also let the
-post-hoc `_filter` suppression layer go (patches 0004 and 0005), and would remove the
-`__getattr__` union trick and restore typo errors on `Mut` owners. It yields a language
+post-hoc `_filter` suppression layer go (patches 0004 and 0005), and removed the
+`__getattr__` union trick, restoring typo errors on `Mut` owners (patch 0012). It yields a language
 server for free.
 
 **Measured cost** (one sample, ty 0.0.85 base): a 104-line Rust patch plus mdtests

@@ -1,0 +1,251 @@
+From a1bcd26df1594801366b98690b60d4e8ff523112 Mon Sep 17 00:00:00 2001
+From: Moussa <moussamikhail56@gmail.com>
+Date: Wed, 30 Dec 2026 13:59:18 -0600
+Subject: [PATCH] Make attributes of a Mut owner Mut, and MutMarker never
+ disjoint (immutablepy)
+
+Attributes read through a Mut owner now carry MutMarker from the lookup
+itself, so the stub no longer needs MutMarker.__getattr__, which hid unknown
+attributes. MutMarker is never disjoint from another type, so @final types
+such as bool and None no longer collapse to Never.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01LZE7nVZcw4oeS4tv1sfLB6
+---
+ .../resources/mdtest/mutability_fields.md     | 144 ++++++++++++++++++
+ crates/ty_python_semantic/src/types.rs        |  11 +-
+ .../src/types/mutability.rs                   |  21 +++
+ .../ty_python_semantic/src/types/relation.rs  |   8 +
+ 4 files changed, 182 insertions(+), 2 deletions(-)
+ create mode 100644 crates/ty_python_semantic/resources/mdtest/mutability_fields.md
+
+diff --git a/crates/ty_python_semantic/resources/mdtest/mutability_fields.md b/crates/ty_python_semantic/resources/mdtest/mutability_fields.md
+new file mode 100644
+index 0000000000..378d0682cc
+--- /dev/null
++++ b/crates/ty_python_semantic/resources/mdtest/mutability_fields.md
+@@ -0,0 +1,144 @@
++# Attributes read through a `Mut` owner are `Mut`
++
++```toml
++[environment]
++python-version = "3.13"
++```
++
++## Fields
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    count: int
++    items: list[int]
++
++def mutable(b: Mut[Box]):
++    reveal_type(b.count)  # revealed: int & MutMarker
++    reveal_type(b.items)  # revealed: list[int] & MutMarker
++
++def read_only(b: Box):
++    reveal_type(b.items)  # revealed: list[int]
++```
++
++## `@final` types
++
++`MutMarker` is never disjoint from another type, so it combines with `@final` classes.
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from typing import final
++from immutablepy import Mut
++
++@final
++class Sealed:
++    x: int = 0
++
++class Box:
++    flag: bool
++    sealed: Sealed
++
++def flag(b: Mut[Box]):
++    reveal_type(b.flag)  # revealed: bool & MutMarker
++    wrong: str = b.flag  # error: [invalid-assignment]
++
++def sealed(b: Mut[Box]):
++    reveal_type(b.sealed)  # revealed: Sealed & MutMarker
++    b.sealed.x = 1
++
++def direct(s: Mut[Sealed]):
++    reveal_type(s)  # revealed: Sealed & MutMarker
++    s.x = 1
++```
++
++## Optional fields keep `None`
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    value: int | None
++
++def f(b: Mut[Box]):
++    wrong: int = b.value  # error: [invalid-assignment]
++    if b.value is None:
++        reveal_type(b.value)  # revealed: None & MutMarker
++```
++
++## Methods are not fields
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    def method(self, x: int) -> None: ...
++    @staticmethod
++    def static() -> None: ...
++
++def f(b: Mut[Box]):
++    reveal_type(b.method)  # revealed: bound method (Box & MutMarker).method(x: int) -> None
++    b.method("a")  # error: [invalid-argument-type]
++    b.static(1)  # error: [too-many-positional-arguments]
++```
++
++## Unknown attributes are reported
++
++`immutablepy.pyi`:
++
++```pyi
++from ty_extensions import Intersection
++
++class MutMarker: ...
++
++type Mut[T] = Intersection[T, MutMarker]
++```
++
++```py
++from immutablepy import Mut
++
++class Box:
++    name: str
++
++def f(b: Mut[Box]):
++    b.nmae  # error: [missing-attribute]
++```
+diff --git a/crates/ty_python_semantic/src/types.rs b/crates/ty_python_semantic/src/types.rs
+index 5f02dcd8f5..f84e9d8a3b 100644
+--- a/crates/ty_python_semantic/src/types.rs
++++ b/crates/ty_python_semantic/src/types.rs
+@@ -6709,12 +6709,19 @@ impl<'db> Type<'db> {
+                                 }
+                                 member.member(db)
+                             });
+-                        member_lookup_result(
++                        let result = member_lookup_result(
+                             db,
+                             member,
+                             error,
+                             properties.filter(|_| all_deprecated && !member.place.is_undefined()),
+-                        )
++                        );
++                        if mutability::carries_mut_marker(db, env, this) {
++                            map_member_lookup_type(db, result, |ty| {
++                                mutability::attribute_of_mut_owner(db, env, ty)
++                            })
++                        } else {
++                            result
++                        }
+                     }
+                 }
+ 
+diff --git a/crates/ty_python_semantic/src/types/mutability.rs b/crates/ty_python_semantic/src/types/mutability.rs
+index bdc0329add..52e6bd79f6 100644
+--- a/crates/ty_python_semantic/src/types/mutability.rs
++++ b/crates/ty_python_semantic/src/types/mutability.rs
+@@ -266,6 +266,27 @@ pub(super) fn mut_marker_instance<'db>(
+     }
+ }
+ 
++/// The type of an attribute of type `attribute` read through a `Mut` owner.
++///
++/// Fields have no mutability of their own, so a value read through a `Mut` owner is `Mut` too.
++/// Methods, functions and classes are not fields and keep their type, and a dynamic type stays
++/// dynamic.
++pub(super) fn attribute_of_mut_owner<'db>(
++    db: &'db dyn Db,
++    env: &ProgramEnvironment<'db>,
++    attribute: Type<'db>,
++) -> Type<'db> {
++    match attribute {
++        Type::FunctionLiteral(_)
++        | Type::BoundMethod(_)
++        | Type::KnownBoundMethod(_)
++        | Type::Callable(_)
++        | Type::ClassLiteral(_) => attribute,
++        _ if attribute.is_dynamic() => attribute,
++        _ => with_mut_marker(db, env, attribute),
++    }
++}
++
+ /// The type of the unannotated receiver of the method `name`.
+ ///
+ /// An initializer writes and mutates the object it is building, so its receiver is implicitly
+diff --git a/crates/ty_python_semantic/src/types/relation.rs b/crates/ty_python_semantic/src/types/relation.rs
+index eecc8c459c..d2b05becfd 100644
+--- a/crates/ty_python_semantic/src/types/relation.rs
++++ b/crates/ty_python_semantic/src/types/relation.rs
+@@ -4282,6 +4282,14 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
+             }
+             (Type::Never, _) | (_, Type::Never) => self.always(),
+ 
++            // `MutMarker` grants a permission rather than describing a kind of value, so it can
++            // be combined with any type, including `@final` classes such as `bool` or `None`.
++            _ if mutability::is_mut_marker_instance(db, env, left)
++                || mutability::is_mut_marker_instance(db, env, right) =>
++            {
++                self.never()
++            }
++
+             (Type::Dynamic(_), _) | (_, Type::Dynamic(_)) => self.never(),
+             (Type::Divergent(_), _) | (_, Type::Divergent(_)) => self.never(),
+ 
+-- 
+2.98.0
+
