@@ -9,10 +9,9 @@ server instead of one-shot invocation) -- the same relationship as `ty check` vs
 `immut check` looks exactly like `ty check` (color, `All checks passed!`, the `Found N diagnostics`
 trailer).
 
-`--untyped=<mode>` is CLI-only for now. `strict` enables the fork's `reassignment-in-untyped-scope`
-rule so that scopes declaring no `Mut` are checked too; `permissive` (the default) and `ignored`
-leave it off. The wrapper runs `ty` against its own project (`_ty_project`), so a user's
-`[tool.ty]` settings are not read yet.
+`--untyped=strict` enables the fork's `reassignment-in-untyped-scope` rule so that scopes
+declaring no `Mut` are checked too; `permissive` and `ignored` disable it. Without the flag the
+project's `[tool.ty.rules]` decides, and the rule is off by default.
 """
 
 import subprocess
@@ -37,13 +36,13 @@ def main() -> int:
         case ["check", *rest] if rest:
             flags = [arg for arg in rest if arg.startswith("--untyped=")]
             paths = [arg for arg in rest if not arg.startswith("--untyped=")]
-            untyped = _parse_untyped_mode(flags[-1].removeprefix("--untyped=")) if flags else "permissive"
-            if untyped is None or not paths:
+            untyped = _parse_untyped_mode(flags[-1].removeprefix("--untyped=")) if flags else None
+            if (flags and untyped is None) or not paths:
                 sys.stderr.write(_USAGE + "\n")
                 return 2
 
             try:
-                argv = _ty.command(paths, check_untyped_scopes=untyped == "strict")
+                argv = _ty.command(paths, check_untyped_scopes=None if untyped is None else untyped == "strict")
             except FileNotFoundError as error:
                 sys.stderr.write(f"error: {error}\n")
                 return 2

@@ -3,6 +3,7 @@
 import re
 import sys
 from collections.abc import Sequence
+from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import CompletedProcess, run
@@ -91,7 +92,9 @@ def _parse(stdout: str) -> list[Diagnostic]:
 
 def check(*paths: str | Path, untyped: UntypedMode = "permissive") -> list[Diagnostic]:
     """Run the patched `ty` (as `immut check` does) against `paths` and parse its diagnostics."""
-    argv: Mut[list[str]] = _ty.command(paths, check_untyped_scopes=untyped == "strict")
+    # `command` takes the project from the working directory.
+    with chdir(FIXTURES_DIR):
+        argv: Mut[list[str]] = _ty.command(paths, check_untyped_scopes=untyped == "strict")
     argv.insert(argv.index("check") + 1, "--color=never")
-    result = run(argv, capture_output=True, text=True, check=False)  # fixed argv, no shell
+    result = run(argv, cwd=FIXTURES_DIR, capture_output=True, text=True, check=False)  # fixed argv, no shell
     return _parse(result.stdout)

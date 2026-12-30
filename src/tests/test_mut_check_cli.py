@@ -3,7 +3,7 @@
 import subprocess
 import sys
 
-from _checkers import FIXTURES_DIR, REPO_ROOT
+from _checkers import FIXTURES_DIR
 
 FIXTURE = FIXTURES_DIR / "mut_check_rejects_aliased_t.py"
 NO_MUT_IN_SCOPE = FIXTURES_DIR / "mut_check_untyped_ratchet_no_mut_in_scope.py"
@@ -12,7 +12,7 @@ NO_MUT_IN_SCOPE = FIXTURES_DIR / "mut_check_untyped_ratchet_no_mut_in_scope.py"
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "mut_check.cli", *args],
-        cwd=REPO_ROOT,
+        cwd=FIXTURES_DIR,
         capture_output=True,
         text=True,
         check=False,

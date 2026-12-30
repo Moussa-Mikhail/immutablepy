@@ -122,7 +122,7 @@ unanalyzed third-party/untyped code.
   runs that binary and shows its output unchanged (`mut_check._ty` builds the command).
 - Stdlib/third-party support: only genuinely mutable stdlib types (`list`, `dict`,
   `set`, `bytearray`, ...) need stubbing, via a vendored `stubs/typeshed` fork pointed
-  to by `ty.toml`'s `typeshed` setting (replaces `ty`'s embedded default entirely, not
+  to by `ty`'s `--typeshed` flag (replaces `ty`'s embedded default entirely, not
   an `extra-paths` overlay), with `Mut`-aware signatures for the mutating methods.
   AST-filter fallback remains viable.
 
@@ -147,12 +147,11 @@ Three-mode knob on the reassignment check, default `"permissive"`:
 - **`ignored`**: same diagnostics as `permissive` (a file with no annotations has no `Mut`
   to opt a scope in).
 
-CLI-only today: `immut check --untyped=<mode>`. The wrapper runs `ty` against its own
-project, so a user's `[tool.ty.rules]` is not read yet.
+Set with `immut check --untyped=<mode>`, or through the project's `[tool.ty.rules]`
+(`reassignment-in-untyped-scope`); the flag wins. `immut check` reads the project's `ty`
+configuration and detects the Python version exactly as `ty` does.
 
 ## Open
 
 - Stdlib stubs: scope is the entire stdlib (decided 2026-12-30). Only part is annotated so far
   (`builtins`, `typing`, `ast`).
-- User configuration: the wrapper runs `ty` against its own project (`_ty_project`), so a
-  user's `[tool.ty]` settings, including `untyped` as a rule level, are not read.

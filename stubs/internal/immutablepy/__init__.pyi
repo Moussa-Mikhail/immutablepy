@@ -1,7 +1,7 @@
 """
 Internal-only stub, never shipped to users.
 
-Fed to the tool's private, pinned `ty` binary via `extra-paths` so that it
+Fed to the tool's private, pinned `ty` binary as an extra search path so that it
 resolves the `immutablepy` module to this intersection-based definition
 instead of the plain public one in `src/immutablepy/__init__.py`. This is
 what lets `ty` natively enforce `Mut[T] <: T` (a `Mut[T]` value is accepted

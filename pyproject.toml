@@ -24,7 +24,6 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py313"
 line-length = 120
 
 # Exclude a variety of commonly ignored directories.
@@ -88,7 +87,6 @@ ignore = [
 ]
 
 [tool.ty]
-environment.python-version = "3.13"
 
 # The test fixtures are deliberately wrong under stock ty, so only the packages are checked.
 [tool.ty.src]
@@ -99,7 +97,6 @@ all = "error"
 
 [tool.mypy]
 mypy_path = "src"
-python_version = "3.13"
 
 [tool.pytest.ini_options]
 testpaths = ["src/tests"]

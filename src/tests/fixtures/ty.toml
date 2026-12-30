@@ -1,0 +1,2 @@
+# Makes the fixtures their own `ty` project, so this repository's stricter
+# `[tool.ty]` settings do not apply to them.

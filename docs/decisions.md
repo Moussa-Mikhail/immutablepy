@@ -282,6 +282,16 @@ fields (range, severity, message), so it would consume `publishDiagnostics` dire
 with no formatting to reimplement; it just wouldn't reuse this CLI-subprocess code
 path.
 
+**Checking the caller's project (2026-12-30).** The wrapper once ran `ty` with `--project`
+pointed at its own `_ty_project`, so the checked project's own imports did not resolve. It now
+points `--project` at the caller's project root (the nearest `pyproject.toml` or `ty.toml` at or
+above the working directory). The stubs are passed as flags and nothing else is overridden:
+the project's `ty` configuration applies, and the Python version is whatever `ty` detects, so
+`immut` cannot disagree with `ty` about either. An earlier version passed `--config-file` to
+keep the configuration unread, which also hid `requires-python`. When the project contains the vendored typeshed (this repository), first-party
+roots are narrowed to `src`, because `ty` panics when the two overlap
+([ty issue 523](https://github.com/astral-sh/ty/issues/523)).
+
 ### Forking `ty` (supersedes "don't patch `ty`")
 
 Earlier text in this document treats `ty` as a black box we filter around. That is
@@ -368,7 +378,7 @@ parameter is not mistaken for a class.
 ### Intersection types (internal only)
 
 `ty` supports intersection types (`Intersection` from `ty_extensions`). The tool's
-private `ty` instance is configured (via `extra-paths` in its `ty.toml`) to resolve
+private `ty` instance is configured (via `--extra-search-path`) to resolve
 the library's module to an intersection-based definition: `type Mut[T] =
 Intersection[T, MutMarker]`. This gives a real, preserved type — unlike `Annotated`
 (which `ty` erases completely), intersections survive generic substitution and
@@ -905,5 +915,4 @@ kept as an accepted spelling.
 The knob is now a rule level rather than an option: `strict` is `reassignment-in-untyped-scope`
 turned on (see "Locals require `Mut` for reassignment"), which is why `ty`'s own
 `[tool.ty.rules]` and `--error` configure it without any new option or plumbing in `ty`'s
-settings. Reading a user's config file is still open: the wrapper runs `ty` against its own
-project, so that file is not consulted.
+settings. The wrapper reads the project's config file (see "Checking the caller's project").

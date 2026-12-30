@@ -1,10 +1,11 @@
 """
 Locate (building it if needed) and invoke the patched `ty` binary.
 
-Every rule lives in the fork (see `ty-patches/`), so `immut check` is `ty check` with the
-project configuration (`_ty_project/ty.toml`, which resolves `immutablepy` to the
-intersection-based stub and points at the vendored typeshed) and the `--untyped` mode applied.
-`ty` prints its own diagnostics; this module only builds the command line.
+Every rule lives in the fork (see `ty-patches/`), so `immut check` is `ty check` run on the
+caller's project, with flags that resolve `immutablepy` to the intersection-based stub, select
+the vendored typeshed and apply the `--untyped` mode. Everything else, including the Python
+version and the project's `[tool.ty]` settings, is `ty`'s to determine. `ty` prints its own
+diagnostics; this module only builds the command line.
 
 This is the only module that knows the checker is `ty` at all.
 """
@@ -18,8 +19,11 @@ from pathlib import Path
 
 from immutablepy import Mut
 
-_TY_PROJECT_DIR = Path(__file__).resolve().parent / "_ty_project"
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+_MARKER_STUBS = _REPO_ROOT / "stubs" / "internal"
+# Replaces `ty`'s embedded typeshed. It needs its own `stdlib/ty_extensions.pyi`: the built-in
+# `ty_extensions` only exists for the embedded one, and without it `Mut[...]` is `Unknown`.
+_TYPESHED = _REPO_ROOT / "stubs" / "typeshed"
 _FORK_BINARY = _REPO_ROOT / ".ty-fork" / "ty"
 _FORK_STAMP = _REPO_ROOT / ".ty-fork" / "ty.stamp"
 _PATCH_DIR = _REPO_ROOT / "ty-patches"
@@ -69,19 +73,46 @@ def _launcher() -> str:
     raise FileNotFoundError(msg)
 
 
-def command(paths: Sequence[str | Path], *, check_untyped_scopes: bool = False) -> Mut[list[str]]:
+def _project_root(start: Path) -> Path:
+    """Find the nearest directory at or above `start` with a project file, else `start` itself."""
+    for directory in [start, *start.parents]:
+        if (directory / "pyproject.toml").is_file() or (directory / "ty.toml").is_file():
+            return directory
+    return start
+
+
+def _project_args(project: Path) -> Mut[list[str]]:
+    """Return the flags that check `project` with the tool's stubs."""
+    args: Mut[list[str]] = [
+        "--project",
+        str(project),
+        "--extra-search-path",
+        str(_MARKER_STUBS),
+        "--typeshed",
+        str(_TYPESHED),
+    ]
+    # `ty` panics if the custom typeshed lies inside a first-party root (astral-sh/ty#523),
+    # as it does when checking this repository, so narrow the roots to `src` there.
+    if _TYPESHED.is_relative_to(project):
+        args.extend(["--config", f'environment.root=["{project / "src"}"]'])
+    return args
+
+
+def command(paths: Sequence[str | Path], *, check_untyped_scopes: bool | None = None) -> Mut[list[str]]:
     """
     Return the argv that checks `paths` with the patched `ty`.
 
-    `check_untyped_scopes` enables the fork's `reassignment-in-untyped-scope` rule, which is
-    off by default: scopes that declare no `Mut` are then checked for reassignment too.
+    `check_untyped_scopes` turns the fork's `reassignment-in-untyped-scope` rule on or off:
+    whether scopes that declare no `Mut` are checked for reassignment too. `None` leaves it to
+    the project's configuration, where it is off by default.
     """
-    rule_args = ["--error", "reassignment-in-untyped-scope"] if check_untyped_scopes else []
+    rule_args: Mut[list[str]] = []
+    if check_untyped_scopes is not None:
+        rule_args.extend(["--error" if check_untyped_scopes else "--ignore", "reassignment-in-untyped-scope"])
     return [
         _launcher(),
         "check",
-        "--project",
-        str(_TY_PROJECT_DIR),
+        *_project_args(_project_root(Path.cwd())),
         *rule_args,
         *(str(p) for p in paths),
     ]
