@@ -10,6 +10,7 @@ from _checkers import FIXTURES_DIR, check, diagnostics_text, is_clean
 
 LOOP_VAR_WITHOUT_MUT = FIXTURES_DIR / "mut_check_reassignment_loop_var_without_mut.py"
 LOOP_VAR_WITH_MUT = FIXTURES_DIR / "mut_check_reassignment_loop_var_with_mut.py"
+LOOP_TARGET_REUSED = FIXTURES_DIR / "mut_check_reassignment_loop_target_reused_ok.py"
 PLAIN_LOCAL = FIXTURES_DIR / "mut_check_reassignment_plain_local.py"
 PARAMETER_WITHOUT_MUT = FIXTURES_DIR / "mut_check_reassignment_parameter.py"
 PARAMETER_WITH_MUT = FIXTURES_DIR / "mut_check_reassignment_parameter_with_mut.py"
@@ -34,6 +35,12 @@ def test_loop_var_mutated_without_mut_is_rejected() -> None:
 
 def test_loop_var_mutated_with_mut_is_permitted() -> None:
     diagnostics = check(LOOP_VAR_WITH_MUT)
+
+    assert is_clean(diagnostics), diagnostics_text(diagnostics)
+
+
+def test_reusing_a_name_as_loop_target_is_permitted() -> None:
+    diagnostics = check(LOOP_TARGET_REUSED)
 
     assert is_clean(diagnostics), diagnostics_text(diagnostics)
 
