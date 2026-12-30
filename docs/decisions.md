@@ -670,7 +670,7 @@ implements either.
 Self bounds through generic type aliases", fixes astral-sh/ty#4592) and **released in
 `ty` 0.0.85** (2026-10-06; listed in its changelog). Confirmed against the real release,
 not just a from-source build: the minimal repro below passes on 0.0.85 and still fails
-on 0.0.84. This project pinned `ty==0.0.85` then (it is `0.0.94` now). The `Mut[S]` stub workaround stays in
+on 0.0.84. This project pinned `ty==0.0.85` then. The `Mut[S]` stub workaround stays in
 place and remains correct -- reverting it back to `Mut[Self]` would be possible but has
 no benefit, so it hasn't been touched.
 
